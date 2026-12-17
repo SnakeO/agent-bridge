@@ -305,6 +305,7 @@ The layout:
 
 ```
 .agents/plugins/marketplace.json     Codex marketplace catalog
+skills/claude-bridge/SKILL.md        native omp skill
 plugins/claude-bridge/
   plugin.json                        Antigravity (agy) plugin manifest
   mcp_config.json                    how Antigravity starts the server
@@ -320,7 +321,7 @@ plugins/claude-bridge/
   server/inbox.mjs                   delivery: waiting read, push, or unread
   server/mcp.mjs                     minimal MCP stdio server
   server/tools.mjs                   the four shared tools
-  skills/claude-bridge/SKILL.md      instructions for Codex, Antigravity and omp
+  skills/claude-bridge/SKILL.md      instructions for Codex and Antigravity
 docs/demo-video/                     the README video, as a web page rendered to MP4
 ```
 
