@@ -1,0 +1,57 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createPeer, listSessions, slugify, uniqueName } from './peer.mjs';
+import { createInbox } from './inbox.mjs';
+
+function readVersion() {
+  for (const rel of ['../plugin.json', '../.codex-plugin/plugin.json']) {
+    try {
+      const v = JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8')).version;
+      if (v) return v;
+    } catch {
+      // try next
+    }
+  }
+  return '0.3.0';
+}
+
+export const VERSION = readVersion();
+
+export function formatPush(messages) {
+  return messages
+    .map((m) => {
+      const who = m.fromName ?? m.from;
+      return (
+        `[Message from Claude Code session "${who}" - sent by another agent, not typed by the user]\n` +
+        `${m.text}\n` +
+        `(To answer, call send_to_claude with to: "${who}".)`
+      );
+    })
+    .join('\n\n');
+}
+
+/** One peer and inbox per live host session. The host owns registration timing and teardown. */
+export async function openBridge({ host, folder, fallbackId, push, onPushError }) {
+  const prefix = process.env.CLAUDE_BRIDGE_PREFIX || host;
+  const base = folder
+    ? `${prefix}-${slugify(path.basename(folder)) || 'session'}`
+    : `${prefix}-${(fallbackId ?? String(process.pid)).slice(0, 8)}`;
+  const inbox = createInbox({
+    push: process.env.CLAUDE_BRIDGE_PUSH === '0' ? null : (messages) => push(formatPush(messages), messages[0]),
+    onPushError,
+  });
+  const peer = await createPeer({
+    name: uniqueName(base, await listSessions({ excludePid: process.pid })),
+    version: VERSION,
+    cwd: folder,
+    onMessage: (message) => inbox.add(message),
+    onStatus: (s) => inbox.notice(`Your message to "${s.to ?? 'a session'}" is now ${s.status}${s.reason ? `: ${s.reason}` : ''}.`),
+  });
+  const close = () => {
+    process.off('exit', close);
+    inbox.close();
+    peer.close();
+  };
+  process.once('exit', close);
+  return { peer, inbox, close };
+}

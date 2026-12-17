@@ -1,8 +1,11 @@
 {
   "name": "codex-claude-agy-bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Codex and Antigravity (agy) plugin: two-way chat with the Claude Code sessions on your computer.",
+  "description": "Two-way local chat between Claude Code, Codex, Antigravity (agy) and omp.",
+  "omp": {
+    "extensions": ["./plugins/claude-bridge/server/omp.mjs"]
+  },
   "type": "module",
   "license": "MIT",
   "repository": "github:SnakeO/codex-claude-agy-bridge",

@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { formatPush, queueMessage, threadCwd, threadIdOf } from '../plugins/claude-bridge/server/codex.mjs';
+import { queueMessage, threadCwd, threadIdOf } from '../plugins/claude-bridge/server/codex.mjs';
+import { formatPush } from '../plugins/claude-bridge/server/bridge.mjs';
 import { tempDir } from './helpers.mjs';
 
 const THREAD = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';

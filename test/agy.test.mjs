@@ -8,7 +8,6 @@ import {
   conversationCwd,
   conversationIdOf,
   fallbackConversationInfo,
-  formatPush,
   queueMessage,
 } from '../plugins/claude-bridge/server/agy.mjs';
 import { readProcStart, socketAddress } from '../plugins/claude-bridge/server/peer.mjs';
@@ -81,14 +80,6 @@ test('queueMessage invokes agentapi send-message with title, conversationId, and
     { mode: 0o755 }
   );
   await assert.rejects(queueMessage(failing, CONV, 'x'), /agentapi send-message failed: .*conversation not found/);
-});
-
-test('formatPush formats Antigravity incoming messages', () => {
-  const text = formatPush([{ from: 'uds:/tmp/cc-socks/1.sock', fromName: 'vme', text: 'Ready.' }]);
-  assert.match(
-    text,
-    /^\[Message from Claude Code session "vme" - sent by another agent, not typed by the user\]\nReady\.\n\(To answer, call send_to_claude with to: "vme"\.\)/
-  );
 });
 
 async function startAgyServer(t) {

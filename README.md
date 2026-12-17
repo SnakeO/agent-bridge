@@ -1,47 +1,61 @@
-# codex-claude-agy-bridge
+# Claude Code, Codex, Antigravity & omp Bridge
 
 https://github.com/user-attachments/assets/097e77f5-1ec8-4344-b651-64bb593a6868
 
-A unified plugin for **Codex** and **Google Antigravity (`agy`)** that lets them talk with the [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) sessions running on your computer, in both directions:
+A local, two-way chat bridge for **Codex**, **Google Antigravity (`agy`)**, **Oh My Pi (`omp`)** and [Claude Code](https://docs.claude.com/en/docs/claude-code/overview).
 
-- **Codex or Antigravity (`agy`) -> Claude Code.** Lists your running Claude Code sessions, sends one a message, and receives the reply automatically as a new turn (via `codex queue` in Codex, or `agentapi send-message` reactive wakeup in Antigravity).
-- **Claude Code -> Codex or Antigravity (`agy`).** A Claude Code session messages Codex (`codex-<folder>`) or Antigravity (`agy-<folder>`) with `SendMessage`, the same way it messages another Claude session, and the message arrives right in your chat.
-- **Codex <-> Antigravity (`agy`).** Because both register as peers in the same local registry, they can also see each other with `include_peers: true` and message each other by peer name.
+- List running Claude Code sessions, send one a message and receive its reply in the same chat.
+- Claude Code can find registered bridges in `ListAgents` and contact them with `SendMessage` to `codex-<folder>`, `agy-<folder>` or `omp-<folder>`.
+- Codex, Antigravity and omp can also find each other with `include_peers: true` and message each other by peer name.
 
-It is built on Claude Code's local peer messaging, the Unix sockets Claude Code sessions already use to talk to each other. The plugin has zero npm dependencies, and nothing leaves your computer.
+The bridge uses Claude Code's local Unix sockets. It has no npm dependencies and needs no relay service. Each agent still uses its configured model provider.
 
 > An independent project, not affiliated with or endorsed by OpenAI, Anthropic, or Google. It relies on Claude Code's internal peer protocol and Antigravity's local `agentapi` binary, which are not public APIs and can change in future releases.
 
 ## How it works
 
 ```
- Codex or Antigravity (agy)                                    Claude Code session
-     │  send_to_claude("my-app", "...")                                ▲
-     ▼                                                                 │ <cross-session-message>
- claude-bridge MCP server ──── NDJSON frame ──▶ /tmp/cc-socks/<claude pid>.sock
-     ▲                                                                 │
-     │  Codex: codex queue --thread <id>      Claude: SendMessage("codex-my-app" | "agy-my-app")
-     │  Antigravity: agentapi send-message <conversationId>            ▼
+ Codex / agy (MCP) or omp (native extension)             Claude Code session
+     │  send_to_claude("my-app", "...")                        ▲
+     ▼                                                         │
+ claude-bridge ────────── NDJSON frame ──────▶ /tmp/cc-socks/<claude pid>.sock
+                                                               │ SendMessage
  Chat (new turn / wakeup) ◀── claude-bridge ◀── /tmp/cc-socks/<bridge pid>.sock
 ```
 
-Each Codex thread or Antigravity conversation runs its own bridge process. On the first bridge tool call, the bridge registers itself as a peer in `~/.claude/sessions/` under a name like `codex-<project folder>` or `agy-<project folder>` and listens on its own Unix socket beside the Claude Code sockets. (Lazy registration keeps idle threads and short-lived `agy -p` print calls out of Claude Code's session list.) From then on:
+Codex and Antigravity run a bridge process per conversation. In omp the extension runs inside the CLI itself. On the first bridge tool call it registers a peer in `~/.claude/sessions/` and listens on a Unix socket beside Claude Code's sockets. Idle sessions stay out of the registry. From then on:
 
 - Claude Code sessions see it in `ListAgents` and can reach it with `SendMessage`.
 - Replies and new messages from Claude are pushed automatically:
   - **Codex**: queued into the thread with `codex queue --thread <id>`.
+  - **omp**: queued as an agent-attributed follow-up in the main session. It starts a turn when idle or waits behind the current run.
   - **Antigravity (`agy`)**: pushed into the active conversation with `~/.gemini/antigravity-cli/bin/agentapi send-message`, waking up Antigravity reactively. The bridge discovers the active `conversationId` from the parent `agy` process's open presence lock (`~/.gemini/antigravity-cli/presence/<id>.lock`) or `~/.gemini/antigravity-cli/cache/last_conversations.json`.
 - If the agent is already blocked in `read_claude_messages` waiting for an answer, the message goes straight to that tool call instead and is not pushed twice.
 
 ## Requirements
 
 - macOS or Linux. Windows is not supported yet: Claude Code uses named pipes and an auth handshake there.
-- Node.js 20 or later on your `PATH`. (The ChatGPT desktop app brings its own Node.)
+- **For omp**: Oh My Pi with native extensions and agent-attributed follow-ups (tested with 19.7.0). No separate Node process required.
+- **For Codex and Antigravity**: Node.js 20 or later on your `PATH`. (The ChatGPT desktop app brings its own Node.)
 - **For Codex**: Codex CLI 0.164 or later, or the ChatGPT desktop app's Codex.
 - **For Antigravity (`agy`)**: Antigravity CLI (`agy`) installed (which includes `~/.gemini/antigravity-cli/bin/agentapi`).
 - Claude Code with cross-session messaging. Tested with 2.1.310+.
 
 ## Install
+
+### Oh My Pi (`omp`)
+
+Install the **repository root**, not the nested Codex/Antigravity plugin:
+
+```sh
+omp plugin install github:SnakeO/codex-claude-agy-bridge
+```
+
+For a local checkout, use `omp plugin link /path/to/codex-claude-agy-bridge` instead. Restart omp and ask it to list Claude Code sessions with `include_peers: true`. It reports its own name, for example `omp-my-app`. In Claude Code, send a message to that name with `SendMessage`.
+
+The native extension provides all four tools. **Do not also register `server/index.mjs` as an MCP server in omp.** Claude's registry uses one socket per PID, so use the main session, not a subagent. Switching sessions or forking closes the old peer and its inbox; call a bridge tool in the new session to register again. Keep the session open to receive replies.
+
+For a Git install, update with `omp plugin upgrade codex-claude-agy-bridge`. For a link, pull the checkout instead. Restart omp after updates. Remove either with `omp plugin uninstall codex-claude-agy-bridge`.
 
 ### Antigravity (`agy`)
 
@@ -139,7 +153,7 @@ You get the tools, but not the skill that teaches Codex when to use them.
 
 Nothing needs installing on the Claude side. There is one setting to know about, though.
 
-Claude Code delivers messages from processes it started itself straight away. A Codex or Antigravity session is not one of those, so Claude Code may **hold its messages for your approval** in that session's terminal. With the default setting it holds them whenever the session's permission mode does not match the sender's, for example when the session runs with permission prompts bypassed.
+Claude Code may **hold a bridge message for your approval** in that session's terminal. With the default setting it holds messages from outside processes when the session's permission mode does not match the sender's, for example when the session runs with permission prompts bypassed.
 
 A held message shows up as a "Held peer message" prompt in the Claude Code terminal, and `send_to_claude` tells the sender it is held. Messages you do not approve expire, after 5 minutes by default (Claude Code's `dialogExpiry` setting).
 
@@ -156,11 +170,11 @@ You have two options:
 
    Open sessions pick it up without a restart. With `"accept"`, **any process running as your user** can send messages to your Claude Code sessions, and Claude acts on them without asking you. That includes Codex, Antigravity, and the scripts they run. Claude still treats them as messages from another agent, never as your approval, but it will do what they ask within its own permissions. Use `"hold"` to go back to approving each one, or `"refuse"` to block them.
 
-The setting is checked by the Claude Code session that *receives* the message. Neither Codex nor Antigravity needs a matching setting.
+The setting is checked by the Claude Code session that *receives* the message. The other hosts don't need a matching setting.
 
 ## Use it
 
-Ask Codex or Antigravity in plain words:
+Ask Codex, Antigravity or omp in plain words:
 
 > List the Claude Code sessions on this computer.
 
@@ -178,22 +192,24 @@ Updated the three call sites; tests pass.
 (To answer, call send_to_claude with to: "frontend".)
 ```
 
-**From Claude Code**, a session reaches Codex or Antigravity by the bridge's name, which appears in `ListAgents`:
+**From Claude Code**, reach any registered bridge by its name in `ListAgents`:
 
 > Send codex-my-app a message: the migration is done, please rerun your integration tests.
 
 > Send agy-my-app a message: check the build logs when you have a moment.
 
-A Codex thread or Antigravity conversation appears in Claude's list once it has used a bridge tool, for example after you asked it to list the Claude sessions. Until then it has no name to be reached by. `list_claude_sessions` shows the bridge's current name, and `set_bridge_name` changes it.
+> Send omp-my-app a message: the review is ready.
+
+`list_claude_sessions` shows the bridge's current name, and `set_bridge_name` changes it.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `list_claude_sessions` | Lists the Claude Code sessions running on this computer: name, status, folder, pid. Also shows this bridge's own name. `include_peers: true` adds other registered peers, such as Codex/Antigravity bridges and scripts. |
+| `list_claude_sessions` | Lists local Claude Code sessions by name, status, folder and PID, plus this bridge's name. `include_peers: true` adds registered Codex, Antigravity and omp peers and scripts. |
 | `send_to_claude` | Sends `message` to the session named in `to`, or to a `uds:` address. Reports whether it was delivered, held for approval, or refused. Messages can be up to 100,000 characters. |
 | `read_claude_messages` | Returns messages and delivery updates not shown yet. `wait_seconds` (up to 840) waits for a message if none is waiting. |
-| `set_bridge_name` | Changes the name Claude Code sessions use to reach this Codex thread or Antigravity conversation. |
+| `set_bridge_name` | Changes the name Claude Code sessions use to reach this chat. |
 
 The plugin also installs a `claude-bridge` skill that teaches the agent how to use these tools:
 - write messages that make sense on their own;
@@ -202,12 +218,12 @@ The plugin also installs a `claude-bridge` skill that teaches the agent how to u
 
 ## Configuration
 
-Set these environment variables where Codex or Antigravity runs:
+Set these environment variables where the host runs:
 
 | Variable | Effect |
 |---|---|
-| `CLAUDE_BRIDGE_HOST` | Force host mode: `codex` or `agy`. Auto-detected from the parent process and environment if unset. |
-| `CLAUDE_BRIDGE_PREFIX` | Override the default peer name prefix (`codex` in Codex mode, `agy` in Antigravity mode). |
+| `CLAUDE_BRIDGE_HOST` | Force MCP server mode: `codex` or `agy`. The native omp extension ignores this setting. |
+| `CLAUDE_BRIDGE_PREFIX` | Override the default peer name prefix (`codex`, `agy` or `omp`). |
 | `CLAUDE_BRIDGE_PUSH=0` | Do not push Claude's messages into the chat. They wait until the agent calls `read_claude_messages`. |
 | `CLAUDE_BRIDGE_CONTROL=0` | Disable the local Unix control socket in Antigravity mode (used by `cli.mjs`). |
 | `CLAUDE_BRIDGE_SOCKET_DIR` | Override the Unix socket directory (default `/tmp/cc-socks`). |
@@ -228,7 +244,7 @@ default_tools_approval_mode = "approve"
 
 ## Security
 
-- Everything stays on your computer. The bridge's peer socket and Antigravity control socket are mode `0600`, so only your user can connect to them, and the same is true of Claude Code's own sockets.
+- Peer transport is local. The bridge's peer socket and Antigravity control socket are mode `0600`, so only your user can connect to them, and the same is true of Claude Code's own sockets.
 - The bridge does not claim a permission mode (`from-mode`) to get past Claude Code's approval hold. Whether messages need approval is up to the receiving session's `crossSessionInbound` setting.
 - Pushed messages are labelled as coming from another agent. The skill instructs the agent never to treat them as your approval, and to check with you before acting on anything risky.
 - Auth tokens on the socket are ignored and never logged. The bridge logs only to stderr, never to the MCP channel.
@@ -239,13 +255,13 @@ default_tools_approval_mode = "approve"
 | Symptom | Cause and fix |
 |---|---|
 | `send_to_claude` says **held** | That Claude Code session wants your approval. Approve it in its terminal, or see [Set up Claude Code](#set-up-claude-code). |
-| Claude cannot find `codex-...` or `agy-...` | The session has not used a bridge tool yet. Ask it to list the Claude sessions once. |
+| Claude cannot find `codex-...`, `agy-...` or `omp-...` | The session has not used a bridge tool yet. Ask it to list the Claude sessions once. |
 | Replies do not appear in Codex | Run `codex queue --help` to check your Codex has the `queue` command. Replies stay readable with `read_claude_messages` in any case. Set `CLAUDE_BRIDGE_PUSH=0` if you prefer reading on demand. |
 | Replies do not wake up Antigravity | Check that `~/.gemini/antigravity-cli/bin/agentapi` exists and is executable, or pass `AGENTAPI_BIN`. Replies stay readable with `read_claude_messages` (including `wait_seconds`) in any case. |
 | Duplicate `claude-bridge` MCP servers in Antigravity | Remove the extra entry from `~/.gemini/config/mcp_config.json` if you already installed the plugin via `agy plugin install`. |
 | "No live session is named ..." | Names come from Claude Code (`/rename` changes them). List sessions and use the exact name, or the `uds:` address when two sessions share a name. |
 | "isn't supported on win32" | Windows is not supported yet. |
-| The tools are missing | Start a new Codex or Antigravity session after installing. Check `codex plugin list` or `agy plugin list`. |
+| The tools are missing | Restart the host after installing. Check `omp plugin list`, `codex plugin list` or `agy plugin list`. |
 
 ## Development
 
@@ -259,6 +275,7 @@ The tests use only Node's built-in test runner. They cover:
 - the wire format and the registry;
 - the MCP handshake;
 - the inbox and push logic;
+- the omp extension with a local peer, including session switches, attribution and failed delivery;
 - a full end-to-end run in Codex mode against a fake Claude Code session and a stub `codex` binary;
 - a full end-to-end run in Antigravity (`agy`) mode against a fake Claude Code session, a stub `agentapi` binary, and the `cli.mjs` control socket.
 
@@ -268,9 +285,12 @@ Validate the Antigravity plugin manifest and files (note: `.mcp.json` is kept al
 agy plugin validate ./plugins/claude-bridge
 ```
 
-To try local changes in Codex or Antigravity:
+To try local changes from the repository root:
 
 ```sh
+# Oh My Pi (omp)
+omp plugin link "$PWD"
+
 # Codex
 codex plugin marketplace add "$PWD"
 codex plugin add claude-bridge@codex-claude-agy-bridge
@@ -279,7 +299,7 @@ codex plugin add claude-bridge@codex-claude-agy-bridge
 agy plugin install "$PWD/plugins/claude-bridge"
 ```
 
-Both hosts copy the plugin when installing it, so after a change, uninstall/remove and install/add it again.
+Restart omp to pick up changes to the linked checkout. Codex and Antigravity copy the plugin, so reinstall it after changes.
 
 The layout:
 
@@ -291,14 +311,16 @@ plugins/claude-bridge/
   .codex-plugin/plugin.json          Codex plugin manifest
   .mcp.json                          how Codex starts the server
   server/index.mjs                   host detection, wiring, lifecycle, and control socket
+  server/omp.mjs                     native omp extension, follow-ups and session lifecycle
+  server/bridge.mjs                  shared registration and reply formatting
   server/peer.mjs                    Claude Code peer protocol: registry, sockets, frames
   server/codex.mjs                   Codex host: `codex queue`, thread folders
   server/agy.mjs                     Antigravity host: conversation discovery, `agentapi send-message`
   server/cli.mjs                     CLI client and auto-daemon launcher for Antigravity
   server/inbox.mjs                   delivery: waiting read, push, or unread
   server/mcp.mjs                     minimal MCP stdio server
-  server/tools.mjs                   the four MCP tools
-  skills/claude-bridge/SKILL.md      instructions for Codex and Antigravity
+  server/tools.mjs                   the four shared tools
+  skills/claude-bridge/SKILL.md      instructions for Codex, Antigravity and omp
 docs/demo-video/                     the README video, as a web page rendered to MP4
 ```
 

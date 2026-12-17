@@ -1,11 +1,9 @@
 /**
- * The MCP tools Codex or Antigravity (agy) sees. Each handler returns plain text for the model.
+ * Shared tool definitions for MCP and omp. Each handler returns plain text for the model.
  */
 
 import os from 'node:os';
 import { slugify } from './peer.mjs';
-import { threadIdOf } from './codex.mjs';
-import { conversationIdOf } from './agy.mjs';
 
 /** Under Claude Code's 1 MiB per-message limit, with room for the wrapper */
 export const MAX_MESSAGE_CHARS = 100_000;
@@ -20,21 +18,14 @@ function formatSession(s) {
   return `- "${s.name ?? '(unnamed)'}": ${s.status ?? 'unknown status'}, ${tidy(s.cwd)} (pid ${s.pid})`;
 }
 
-/**
- * connect(sessionId): runs before every tool call and resolves to the registered peer (see index.mjs)
- * inbox: from createInbox()
- * setName(name): renames the peer
- * host: 'codex' | 'agy'
- */
-export function createTools({ connect, inbox, setName, host = 'codex', sessionIdOf }) {
-  const isAgy = host === 'agy';
-  const clientLabel = isAgy ? 'Antigravity' : 'Codex';
-  const chatLabel = isAgy ? 'this Antigravity conversation' : 'this Codex thread';
-  const replyArrival = isAgy
-    ? 'Its reply arrives in this conversation automatically as a new message, or call read_claude_messages with wait_seconds to wait for it synchronously.'
-    : 'Its reply arrives in this thread as a new turn, or call read_claude_messages with wait_seconds to wait for it here.';
-  const exampleName = isAgy ? 'agy-frontend' : 'codex-frontend';
-  const extractId = sessionIdOf ?? (isAgy ? (meta) => conversationIdOf(meta) : threadIdOf);
+/** connect(meta) resolves to the host session's open bridge before each call. */
+export function createTools({ connect, host }) {
+  const clientLabel = { codex: 'Codex', agy: 'Antigravity', omp: 'omp' }[host];
+  const chatLabel = `this ${clientLabel} ${{ codex: 'thread', agy: 'conversation', omp: 'session' }[host]}`;
+  const automatic = process.env.CLAUDE_BRIDGE_PUSH !== '0';
+  const replyArrival = automatic
+    ? `Replies arrive in ${chatLabel} automatically, or call read_claude_messages with wait_seconds to wait here.`
+    : 'Call read_claude_messages to see replies; automatic delivery is disabled.';
 
   const formatMessages = ({ messages, notices, pushedSinceRead }) => {
     const parts = [];
@@ -73,14 +64,14 @@ export function createTools({ connect, inbox, setName, host = 'codex', sessionId
 
   const withPeer = async (meta) => {
     try {
-      return await connect(extractId(meta));
+      return await connect(meta);
     } catch (err) {
       throw new Error(`Couldn't connect to Claude Code: ${err.message}`);
     }
   };
 
   /** Appended to results other than read_claude_messages, so the host notices waiting messages. */
-  const footer = () => {
+  const footer = (inbox) => {
     const { unread, notices } = inbox.status();
     if (unread === 0 && notices === 0) return '';
     const what = [unread && plural(unread, 'unread message'), notices && plural(notices, 'delivery update')].filter(Boolean);
@@ -105,7 +96,7 @@ export function createTools({ connect, inbox, setName, host = 'codex', sessionId
       },
       annotations: { title: 'List Claude Code sessions', readOnlyHint: true, openWorldHint: false },
       async handler(args, { meta } = {}) {
-        const peer = await withPeer(meta);
+        const { peer, inbox } = await withPeer(meta);
         const sessions = await peer.sessions();
         const claude = sessions.filter((s) => s.claude);
         const others = sessions.filter((s) => !s.claude);
@@ -119,7 +110,7 @@ export function createTools({ connect, inbox, setName, host = 'codex', sessionId
         if (args?.include_peers && others.length) {
           parts.push(`Other peers (${others.length}):\n${others.map(formatSession).join('\n')}`);
         }
-        return parts.join('\n\n') + footer();
+        return parts.join('\n\n') + footer(inbox);
       },
     },
 
@@ -128,9 +119,7 @@ export function createTools({ connect, inbox, setName, host = 'codex', sessionId
       description:
         `Send a message to a Claude Code session on this computer. Claude sees it as a message from another agent ` +
         `(this ${clientLabel} session), not from the user, and can reply. ` +
-        (isAgy
-          ? 'Replies arrive in this conversation automatically or via read_claude_messages. '
-          : 'Replies arrive in this thread as new turns. ') +
+        `${replyArrival} ` +
         'Write the message so it stands alone: Claude has none of your context.',
       inputSchema: {
         type: 'object',
@@ -149,12 +138,12 @@ export function createTools({ connect, inbox, setName, host = 'codex', sessionId
       },
       annotations: { title: 'Message Claude Code', readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       async handler(args, { meta } = {}) {
-        const peer = await withPeer(meta);
+        const { peer, inbox } = await withPeer(meta);
         if (typeof args?.message !== 'string' || !args.message.trim()) throw new Error('message is empty.');
         if (args.message.length > MAX_MESSAGE_CHARS) {
           throw new Error(`message is ${args.message.length} characters; the limit is ${MAX_MESSAGE_CHARS}.`);
         }
-        return describeSend(await peer.send(args.to, args.message)) + footer();
+        return describeSend(await peer.send(args.to, args.message)) + footer(inbox);
       },
     },
 
@@ -178,7 +167,7 @@ export function createTools({ connect, inbox, setName, host = 'codex', sessionId
       },
       annotations: { title: 'Read messages from Claude Code', readOnlyHint: true, openWorldHint: false },
       async handler(args, { meta, signal } = {}) {
-        await withPeer(meta);
+        const { inbox } = await withPeer(meta);
         const seconds = Math.min(Math.max(Number(args?.wait_seconds) || 0, 0), MAX_WAIT_SECONDS);
         return formatMessages(await inbox.wait(seconds, signal));
       },
@@ -191,21 +180,21 @@ export function createTools({ connect, inbox, setName, host = 'codex', sessionId
         'Lowercase letters, digits and dashes.',
       inputSchema: {
         type: 'object',
-        properties: { name: { type: 'string', description: `New name, e.g. "${exampleName}".` } },
+        properties: { name: { type: 'string', description: `New name, e.g. "${host}-frontend".` } },
         required: ['name'],
         additionalProperties: false,
       },
       annotations: { title: 'Rename this bridge', readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       async handler(args, { meta } = {}) {
-        const peer = await withPeer(meta);
+        const { peer, inbox } = await withPeer(meta);
         const name = slugify(args?.name);
         if (!name || name !== String(args?.name ?? '').trim()) {
           throw new Error(`Use lowercase letters, digits and dashes only${name ? `, e.g. "${name}"` : ''}.`);
         }
         const taken = (await peer.sessions()).some((s) => s.name === name);
         if (taken) throw new Error(`Another live session is already named "${name}".`);
-        setName(name);
-        return `This bridge is now "${name}". Claude Code sessions reach it with SendMessage to "${name}".` + footer();
+        peer.rename(name);
+        return `This bridge is now "${name}". Claude Code sessions reach it with SendMessage to "${name}".` + footer(inbox);
       },
     },
   ];

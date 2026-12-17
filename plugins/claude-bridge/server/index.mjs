@@ -13,25 +13,11 @@
 
 import fs from 'node:fs';
 import net from 'node:net';
-import path from 'node:path';
-import { createPeer, listSessions, slugify, uniqueName } from './peer.mjs';
+import { openBridge, VERSION } from './bridge.mjs';
 import { createMcpServer } from './mcp.mjs';
-import { createInbox } from './inbox.mjs';
 import { createTools } from './tools.mjs';
 import * as codex from './codex.mjs';
 import * as agy from './agy.mjs';
-
-function readVersion() {
-  for (const rel of ['../plugin.json', '../.codex-plugin/plugin.json']) {
-    try {
-      const v = JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8')).version;
-      if (v) return v;
-    } catch {
-      // try next
-    }
-  }
-  return '0.2.0';
-}
 
 async function resolveHost() {
   const explicit = (process.env.CLAUDE_BRIDGE_HOST || '').trim().toLowerCase();
@@ -52,7 +38,6 @@ async function resolveHost() {
   return (await agy.isAgyParent()) ? 'agy' : 'codex';
 }
 
-const VERSION = readVersion();
 const HOST = await resolveHost();
 const IS_AGY = HOST === 'agy';
 const log = (...args) => console.error('[claude-bridge]', ...args);
@@ -84,54 +69,35 @@ const state = IS_AGY
       codexBin: 'codex',
     };
 
-let peer;
+let bridge;
 let connecting;
 let controlServer;
 let controlSocketPath;
 const hostPromise = IS_AGY ? agy.inspectHost() : codex.inspectHost();
 
-const inbox = createInbox({
-  push:
-    process.env.CLAUDE_BRIDGE_PUSH === '0'
-      ? null
-      : IS_AGY
-        ? async (messages) => {
-            if (!state.conversationId || !state.agentApiBin) {
-              const h = await hostPromise;
-              if (!state.conversationId && h.conversationId) state.conversationId = h.conversationId;
-              if (!state.agentApiBin && h.agentApiBin) state.agentApiBin = h.agentApiBin;
-            }
-            if (!state.conversationId) {
-              throw new Error('no Antigravity conversationId known yet; read with read_claude_messages');
-            }
-            const text = agy.formatPush(messages);
-            if (text.length > agy.MAX_PUSH_CHARS) {
-              throw new Error('message too long to push; read it with read_claude_messages');
-            }
-            const who = messages[0]?.fromName ?? messages[0]?.from ?? 'Claude Code';
-            await agy.queueMessage(state.agentApiBin, state.conversationId, text, `Claude Code (${who})`);
-          }
-        : async (messages) => {
-            if (!state.threadId) throw new Error('no Codex thread yet (Codex has not called a bridge tool)');
-            const text = codex.formatPush(messages);
-            if (text.length > codex.MAX_PUSH_CHARS) {
-              throw new Error('message too long to push; read it with read_claude_messages');
-            }
-            await codex.queueMessage(state.codexBin, state.threadId, text);
-          },
-  onPushError: (message) =>
-    log(`Could not push into ${IS_AGY ? 'Antigravity' : 'Codex'}, keeping it unread:`, message),
-});
-
-const describeStatus = (s) =>
-  `Your message to "${s.to ?? 'a session'}" is now ${s.status}${s.reason ? `: ${s.reason}` : ''}.`;
+async function push(text, first) {
+  if (text.length > (IS_AGY ? agy : codex).MAX_PUSH_CHARS) {
+    throw new Error('message too long to push; read it with read_claude_messages');
+  }
+  if (IS_AGY) {
+    if (!state.conversationId) {
+      throw new Error('no Antigravity conversationId known yet; read with read_claude_messages');
+    }
+    const who = first.fromName ?? first.from ?? 'Claude Code';
+    await agy.queueMessage(state.agentApiBin, state.conversationId, text, `Claude Code (${who})`);
+  } else {
+    if (!state.threadId) throw new Error('no Codex thread yet (Codex has not called a bridge tool)');
+    await codex.queueMessage(state.codexBin, state.threadId, text);
+  }
+}
 
 /**
  * Register with Claude Code on the first tool call (or eagerly in `--daemon` mode).
  * Lazy registration keeps idle Codex threads and short-lived `agy -p` print runs out of
  * Claude Code's live session list until a bridge tool is actually used.
  */
-function connect(sessionId) {
+function connect(meta) {
+  const sessionId = IS_AGY ? agy.conversationIdOf(meta) : codex.threadIdOf(meta);
   if (IS_AGY) {
     if (sessionId) state.conversationId = sessionId;
   } else {
@@ -139,7 +105,6 @@ function connect(sessionId) {
   }
 
   connecting ??= (async () => {
-    const prefix = process.env.CLAUDE_BRIDGE_PREFIX || (IS_AGY ? 'agy' : 'codex');
     let folder;
     let fallbackId;
 
@@ -163,22 +128,17 @@ function connect(sessionId) {
       fallbackId = state.threadId;
     }
 
-    const base = folder
-      ? `${prefix}-${slugify(path.basename(folder)) || 'session'}`
-      : `${prefix}-${(fallbackId ?? String(process.pid)).slice(0, 8)}`;
-
-    peer = await createPeer({
-      name: uniqueName(base, await listSessions({ excludePid: process.pid })),
-      version: VERSION,
-      cwd: folder,
-      onMessage: (message) => inbox.add(message),
-      onStatus: (status) => inbox.notice(describeStatus(status)),
+    bridge = await openBridge({
+      host: HOST, folder, fallbackId, push,
+      onPushError: (message) =>
+        log(`Could not push into ${IS_AGY ? 'Antigravity' : 'Codex'}, keeping it unread:`, message),
     });
+    const { name, socketPath } = bridge.peer.info();
     log(
-      `Registered as "${peer.info().name}" on ${peer.info().socketPath}` +
+      `Registered as "${name}" on ${socketPath}` +
         (IS_AGY ? ` (conversation=${state.conversationId ?? 'none'})` : '')
     );
-    return peer;
+    return bridge;
   })().catch((err) => {
     log('Could not register with Claude Code:', err.message);
     connecting = undefined; // try again on the next call
@@ -187,8 +147,7 @@ function connect(sessionId) {
   return connecting;
 }
 
-const setName = (name) => peer.rename(name);
-const tools = createTools({ connect, inbox, setName, host: HOST });
+const tools = createTools({ connect, host: HOST });
 const toolsByName = new Map(tools.map((t) => [t.name, t]));
 
 /**
@@ -242,8 +201,7 @@ let shuttingDown = false;
 function shutdown(code) {
   if (shuttingDown) return;
   shuttingDown = true;
-  inbox.close();
-  peer?.close();
+  bridge?.close();
   try {
     controlServer?.close();
     if (controlSocketPath) fs.rmSync(controlSocketPath, { force: true });
@@ -253,7 +211,6 @@ function shutdown(code) {
   process.exit(code);
 }
 process.on('exit', () => {
-  peer?.close();
   if (controlSocketPath) {
     try {
       fs.rmSync(controlSocketPath, { force: true });
@@ -272,7 +229,7 @@ const isDaemon = process.argv.includes('--daemon');
 
 if (IS_AGY && isDaemon) {
   await startControlServer();
-  await connect(state.conversationId);
+  await connect();
 } else {
   if (IS_AGY && process.env.CLAUDE_BRIDGE_CONTROL !== '0') {
     startControlServer().catch((err) => log('Control socket warning:', err.message));

@@ -1,15 +1,15 @@
 ---
 name: claude-bridge
-description: Talk to the Claude Code sessions running on this computer from Codex or Antigravity (agy). Use when the user asks you to ask, tell, check with or coordinate with Claude or Claude Code, or when a message arrives starting with "[Message from Claude Code session ...]".
+description: Talk to local Claude Code, omp, Codex or Antigravity (agy) sessions. Use when the user asks you to coordinate with another session or when a message arrives starting with "[Message from Claude Code session ...]".
 ---
 
 # Talking to Claude Code
 
-The `claude-bridge` tools connect this Codex or Antigravity (`agy`) session to the Claude Code sessions running on the same computer.
+The `claude-bridge` tools connect this session to other sessions running on the same computer. In omp, use the tools from the main session, not a subagent.
 
 ## Tools
 
-- `list_claude_sessions`: shows each running Claude Code session's name, status and folder, plus this bridge's own name. Pass `include_peers: true` to also see other bridges (such as Codex or Antigravity sessions).
+- `list_claude_sessions`: shows each running Claude Code session's name, status and folder, plus this bridge's own name. Pass `include_peers: true` to also see other bridges (Codex, Antigravity and omp).
 - `send_to_claude` with `to` and `message`: sends a message. `to` is a session name from the list.
 - `read_claude_messages`: returns messages that haven't been shown yet. Pass `wait_seconds` to wait for a reply.
 - `set_bridge_name`: changes the name Claude Code uses to reach this session.
@@ -35,4 +35,4 @@ Claude's messages arrive automatically starting with `[Message from Claude Code 
 ## Limits
 
 - Messages are capped at 100,000 characters. For anything bigger, write it to a file and send the path.
-- Messages only reach Claude Code sessions on this computer that run as the same user.
+- Messages only reach sessions on this computer that run as the same user.

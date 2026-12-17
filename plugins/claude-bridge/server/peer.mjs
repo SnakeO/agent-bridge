@@ -427,7 +427,7 @@ export async function createPeer(opts) {
   const sentTo = new Map();
 
   const handleLine = (line) => {
-    if (!line.trim()) return;
+    if (closed || !line.trim()) return;
     const parsed = parseFrameLine(line);
     if (parsed?.kind === 'message') {
       opts.onMessage?.({ id: randomUUID(), ...parsed.message, ts: Date.now() });

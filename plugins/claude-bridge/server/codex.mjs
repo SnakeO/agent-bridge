@@ -134,17 +134,3 @@ export async function queueMessage(codexBin, threadId, text) {
     throw new Error(`codex queue failed: ${detail}`);
   }
 }
-
-/** The turn Codex sees for messages pushed from Claude Code. */
-export function formatPush(messages) {
-  return messages
-    .map((m) => {
-      const who = m.fromName ?? m.from;
-      return (
-        `[Message from Claude Code session "${who}" - sent by another agent, not typed by the user]\n` +
-        `${m.text}\n` +
-        `(To answer, call send_to_claude with to: "${m.fromName ?? m.from}".)`
-      );
-    })
-    .join('\n\n');
-}

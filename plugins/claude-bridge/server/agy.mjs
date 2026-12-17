@@ -230,17 +230,3 @@ export async function queueMessage(agentApiBin, conversationId, text, title = 'C
     throw new Error(`agentapi send-message failed: ${detail}`);
   }
 }
-
-/** The message Antigravity sees when Claude Code pushes a message. */
-export function formatPush(messages) {
-  return messages
-    .map((m) => {
-      const who = m.fromName ?? m.from;
-      return (
-        `[Message from Claude Code session "${who}" - sent by another agent, not typed by the user]\n` +
-        `${m.text}\n` +
-        `(To answer, call send_to_claude with to: "${m.fromName ?? m.from}".)`
-      );
-    })
-    .join('\n\n');
-}

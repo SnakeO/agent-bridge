@@ -1,7 +1,7 @@
 {
   "name": "claude-bridge",
-  "version": "0.2.0",
-  "description": "Two-way chat between Antigravity (agy) and the Claude Code sessions running on your computer.",
+  "version": "0.3.0",
+  "description": "Two-way local chat between Claude Code, Codex, Antigravity (agy) and Oh My Pi (omp).",
   "author": {
     "name": "Jacob Chapa",
     "url": "https://github.com/SnakeO"

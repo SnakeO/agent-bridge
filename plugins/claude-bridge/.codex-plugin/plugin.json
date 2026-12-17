@@ -1,7 +1,7 @@
 {
   "name": "claude-bridge",
-  "version": "0.2.0",
-  "description": "Two-way chat between Codex or Antigravity (agy) and the Claude Code sessions running on your computer.",
+  "version": "0.3.0",
+  "description": "Two-way local chat between Claude Code, Codex, Antigravity (agy) and Oh My Pi (omp).",
   "author": {
     "name": "Jacob Chapa",
     "url": "https://github.com/SnakeO"
@@ -9,13 +9,13 @@
   "homepage": "https://github.com/SnakeO/codex-claude-agy-bridge",
   "repository": "https://github.com/SnakeO/codex-claude-agy-bridge",
   "license": "MIT",
-  "keywords": ["claude", "claude-code", "codex", "antigravity", "agy", "agents", "messaging", "mcp"],
+  "keywords": ["claude", "claude-code", "codex", "antigravity", "agy", "oh-my-pi", "omp", "agents", "messaging", "mcp"],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Claude Bridge",
-    "shortDescription": "Message local Claude Code sessions and get their replies",
-    "longDescription": "Lets Codex and Antigravity (agy) find the Claude Code sessions running on this computer, send them messages, and receive their replies as new turns. It uses Claude Code's local peer messaging, so a Claude session can also message Codex or Antigravity with SendMessage.",
+    "shortDescription": "Chat with local Claude Code, Antigravity and omp sessions",
+    "longDescription": "Find Claude Code sessions and registered Codex, Antigravity (agy) and Oh My Pi (omp) peers on this computer. Send messages by name and receive replies as new turns in Codex. Claude Code can reach this thread with SendMessage.",
     "developerName": "Jacob Chapa",
     "category": "Developer Tools",
     "capabilities": ["Read", "Write"],
