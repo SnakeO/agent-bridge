@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CLI client and auto-daemon launcher for Antigravity's claude-bridge.
+ * CLI client and auto-daemon launcher for Antigravity's agent-bridge.
  * Shares the live bridge peer and inbox via its local control socket (starting a background
  * `--daemon` instance if none is running yet) and runs `list`, `send`, `read`, or `rename`.
  */
@@ -36,7 +36,7 @@ async function ensureDaemon(conversationId, cwd) {
     return ctrlPath;
   }
 
-  const logFile = path.join(os.tmpdir(), `agy-claude-bridge-${convKey}.log`);
+  const logFile = path.join(os.tmpdir(), `agy-agent-bridge-${convKey}.log`);
   const out = fs.openSync(logFile, 'a');
   const child = spawn(process.execPath, [INDEX_MJS, '--daemon'], {
     detached: true,
@@ -56,7 +56,7 @@ async function ensureDaemon(conversationId, cwd) {
       return ctrlPath;
     }
   }
-  throw new Error(`Timed out starting claude-bridge daemon (see ${logFile})`);
+  throw new Error(`Timed out starting agent-bridge daemon (see ${logFile})`);
 }
 
 function callControl(ctrlPath, payload) {
@@ -95,33 +95,33 @@ async function main() {
 
   switch (cmd) {
     case 'list':
-    case 'list_claude_sessions':
-      tool = 'list_claude_sessions';
+    case 'list_agents':
+      tool = 'list_agents';
       args = { include_peers: rest.includes('--peers') || rest.includes('-p') };
       break;
     case 'send':
-    case 'send_to_claude': {
+    case 'send_to_agent': {
       const [to, ...msgParts] = rest;
       if (!to || msgParts.length === 0) {
         throw new Error('Usage: cli.mjs send <to> <message>');
       }
-      tool = 'send_to_claude';
+      tool = 'send_to_agent';
       args = { to, message: msgParts.join(' ') };
       break;
     }
     case 'read':
-    case 'read_claude_messages': {
+    case 'read_agent_messages': {
       const waitIdx = rest.indexOf('--wait');
       const waitSeconds = waitIdx !== -1 ? Number(rest[waitIdx + 1]) : Number(rest[0]) || 0;
-      tool = 'read_claude_messages';
+      tool = 'read_agent_messages';
       args = { wait_seconds: waitSeconds };
       break;
     }
     case 'rename':
-    case 'set_bridge_name': {
+    case 'set_agent_name': {
       const [name] = rest;
       if (!name) throw new Error('Usage: cli.mjs rename <new-name>');
-      tool = 'set_bridge_name';
+      tool = 'set_agent_name';
       args = { name };
       break;
     }

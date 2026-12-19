@@ -9,12 +9,12 @@ import {
   conversationIdOf,
   fallbackConversationInfo,
   queueMessage,
-} from '../plugins/claude-bridge/server/agy.mjs';
-import { readProcStart, socketAddress } from '../plugins/claude-bridge/server/peer.mjs';
+} from '../plugins/agent-bridge/server/agy.mjs';
+import { readProcStart, socketAddress } from '../plugins/agent-bridge/server/peer.mjs';
 import { claudeFrame, fakeClaude, tempDir, waitFor, writeLines, writeRecord } from './helpers.mjs';
 
-const SERVER = new URL('../plugins/claude-bridge/server/index.mjs', import.meta.url).pathname;
-const CLI = new URL('../plugins/claude-bridge/server/cli.mjs', import.meta.url).pathname;
+const SERVER = new URL('../plugins/agent-bridge/server/index.mjs', import.meta.url).pathname;
+const CLI = new URL('../plugins/agent-bridge/server/cli.mjs', import.meta.url).pathname;
 const CONV = '9ebce8fd-3281-4da0-9540-912b443d311d';
 
 test('conversationIdOf validates UUIDs and falls back cleanly', () => {
@@ -175,13 +175,13 @@ test('agy end to end: lazy register, send, agentapi push, cli control socket, cl
     capabilities: {},
     clientInfo: { name: 'antigravity', version: 'test' },
   });
-  assert.equal(init.result.serverInfo.name, 'claude-bridge');
+  assert.equal(init.result.serverInfo.name, 'agent-bridge');
   assert.match(init.result.instructions, /not the user/);
 
   // Nothing registers before the first tool call (keeps short-lived `agy -p` calls out of Claude's list)
   assert.equal(s.record(), undefined);
 
-  const sessions = await s.call('list_claude_sessions');
+  const sessions = await s.call('list_agents');
   assert.match(sessions.content[0].text, /This bridge is "agy-agy-project"/);
   assert.match(sessions.content[0].text, /"fake-claude": idle, \/work\/app/);
   assert.equal(s.record().name, 'agy-agy-project');
@@ -200,7 +200,7 @@ test('agy end to end: lazy register, send, agentapi push, cli control socket, cl
   });
   assert.match(cliOut, /This bridge is "agy-agy-project"/);
 
-  const sent = await s.call('send_to_claude', { to: 'fake-claude', message: 'Check the build?' });
+  const sent = await s.call('send_to_agent', { to: 'fake-claude', message: 'Check the build?' });
   assert.match(sent.content[0].text, /^Delivered to "fake-claude"/);
   await waitFor(() => s.claude.frames.length === 1, { what: 'frame at fake Claude' });
   const frame = s.claude.frames[0];
@@ -218,7 +218,7 @@ test('agy end to end: lazy register, send, agentapi push, cli control socket, cl
   assert.deepEqual(pushed.slice(0, 3), ['send-message', '--title=Claude Code (fake-claude)', CONV]);
   assert.match(pushed[3], /^\[Message from Claude Code session "fake-claude"[^\n]*\]\nBuild is green\.\n/);
 
-  const afterPush = await s.call('read_claude_messages');
+  const afterPush = await s.call('read_agent_messages');
   assert.match(afterPush.content[0].text, /No new messages[\s\S]*1 message was pushed into this Antigravity conversation/);
 
   // Closing stdin cleans up peer socket, control socket, and registry record

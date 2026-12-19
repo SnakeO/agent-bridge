@@ -2,7 +2,7 @@ import { openBridge } from './bridge.mjs';
 import { createTools } from './tools.mjs';
 
 /** Native tools keep the peer and its reply queue in the owning omp session. */
-export default function claudeBridge(pi) {
+export default function agentBridge(pi) {
   let connection;
 
   function connect(ctx) {
@@ -17,7 +17,7 @@ export default function claudeBridge(pi) {
         if (connection !== pending) throw new Error('The omp session changed.');
         return pi.sendUserMessage(text, { attribution: 'agent', deliverAs: 'followUp' });
       },
-      onPushError: () => ctx.ui.notify('Bridge delivery failed. Use read_claude_messages to read the reply.', 'warning'),
+      onPushError: () => ctx.ui.notify('Bridge delivery failed. Use read_agent_messages to read the reply.', 'warning'),
     }).catch((err) => {
       if (connection === pending) connection = undefined;
       throw err;

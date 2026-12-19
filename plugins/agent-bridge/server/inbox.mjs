@@ -1,6 +1,6 @@
 /**
  * Holds messages from Claude Code and gets each one in front of Codex exactly once:
- * 1. handed to a read_claude_messages call that's waiting for one, else
+ * 1. handed to a read_agent_messages call that's waiting for one, else
  * 2. pushed into the Codex thread as a new turn (after a short debounce, so bursts arrive together), else
  * 3. left unread until Codex reads the inbox.
  */
@@ -16,7 +16,7 @@ export function createInbox({ push, debounceMs = PUSH_DEBOUNCE_MS, onPushError }
   const unread = [];
   /** Delivery updates for messages Codex sent, shown with the next tool result */
   const notices = [];
-  /** Wake-up functions of read_claude_messages calls that are waiting */
+  /** Wake-up functions of read_agent_messages calls that are waiting */
   const waiters = new Set();
   let timer;
   let pushedSinceRead = 0;

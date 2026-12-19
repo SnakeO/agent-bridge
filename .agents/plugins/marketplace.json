@@ -1,14 +1,14 @@
 {
-  "name": "codex-claude-agy-bridge",
+  "name": "agent-bridge",
   "interface": {
-    "displayName": "Claude Code, Codex, Antigravity & omp Bridge"
+    "displayName": "AgentBridge"
   },
   "plugins": [
     {
-      "name": "claude-bridge",
+      "name": "agent-bridge",
       "source": {
         "source": "local",
-        "path": "./plugins/claude-bridge"
+        "path": "./plugins/agent-bridge"
       },
       "policy": {
         "installation": "AVAILABLE",

@@ -1,6 +1,6 @@
-# Claude Code, Codex, Antigravity & omp Bridge
+# AgentBridge
 
-https://github.com/user-attachments/assets/097e77f5-1ec8-4344-b651-64bb593a6868
+[Watch the 24-second AgentBridge demo](https://github.com/SnakeO/agent-bridge/releases/download/v0.4.0/agentbridge.mp4)
 
 A local, two-way chat bridge for **Codex**, **Google Antigravity (`agy`)**, **Oh My Pi (`omp`)** and [Claude Code](https://docs.claude.com/en/docs/claude-code/overview).
 
@@ -16,11 +16,11 @@ The bridge uses Claude Code's local Unix sockets. It has no npm dependencies and
 
 ```
  Codex / agy (MCP) or omp (native extension)             Claude Code session
-     │  send_to_claude("my-app", "...")                        ▲
+     │  send_to_agent("my-app", "...")                        ▲
      ▼                                                         │
- claude-bridge ────────── NDJSON frame ──────▶ /tmp/cc-socks/<claude pid>.sock
+ agent-bridge ────────── NDJSON frame ──────▶ /tmp/cc-socks/<claude pid>.sock
                                                                │ SendMessage
- Chat (new turn / wakeup) ◀── claude-bridge ◀── /tmp/cc-socks/<bridge pid>.sock
+ Chat (new turn / wakeup) ◀── agent-bridge ◀── /tmp/cc-socks/<bridge pid>.sock
 ```
 
 Codex and Antigravity run a bridge process per conversation. In omp the extension runs inside the CLI itself. On the first bridge tool call it registers a peer in `~/.claude/sessions/` and listens on a Unix socket beside Claude Code's sockets. Idle sessions stay out of the registry. From then on:
@@ -30,7 +30,7 @@ Codex and Antigravity run a bridge process per conversation. In omp the extensio
   - **Codex**: queued into the thread with `codex queue --thread <id>`.
   - **omp**: queued as an agent-attributed follow-up in the main session. It starts a turn when idle or waits behind the current run.
   - **Antigravity (`agy`)**: pushed into the active conversation with `~/.gemini/antigravity-cli/bin/agentapi send-message`, waking up Antigravity reactively. The bridge discovers the active `conversationId` from the parent `agy` process's open presence lock (`~/.gemini/antigravity-cli/presence/<id>.lock`) or `~/.gemini/antigravity-cli/cache/last_conversations.json`.
-- If the agent is already blocked in `read_claude_messages` waiting for an answer, the message goes straight to that tool call instead and is not pushed twice.
+- If the agent is already blocked in `read_agent_messages` waiting for an answer, the message goes straight to that tool call instead and is not pushed twice.
 
 ## Requirements
 
@@ -48,40 +48,40 @@ Codex and Antigravity run a bridge process per conversation. In omp the extensio
 Install the **repository root**, not the nested Codex/Antigravity plugin:
 
 ```sh
-omp plugin install github:SnakeO/codex-claude-agy-bridge
+omp plugin install github:SnakeO/agent-bridge
 ```
 
-For a local checkout, use `omp plugin link /path/to/codex-claude-agy-bridge` instead. Restart omp and ask it to list Claude Code sessions with `include_peers: true`. It reports its own name, for example `omp-my-app`. In Claude Code, send a message to that name with `SendMessage`.
+For a local checkout, use `omp plugin link /path/to/agent-bridge` instead. Restart omp and ask it to list Claude Code sessions with `include_peers: true`. It reports its own name, for example `omp-my-app`. In Claude Code, send a message to that name with `SendMessage`.
 
 The native extension provides all four tools. **Do not also register `server/index.mjs` as an MCP server in omp.** Claude's registry uses one socket per PID, so use the main session, not a subagent. Switching sessions or forking closes the old peer and its inbox; call a bridge tool in the new session to register again. Keep the session open to receive replies.
 
-For a Git install, update with `omp plugin upgrade codex-claude-agy-bridge`. For a link, pull the checkout instead. Restart omp after updates. Remove either with `omp plugin uninstall codex-claude-agy-bridge`.
+For a Git install, update with `omp plugin upgrade agent-bridge`. For a link, pull the checkout instead. Restart omp after updates. Remove either with `omp plugin uninstall agent-bridge`.
 
 ### Antigravity (`agy`)
 
-Install directly from GitHub as a native Antigravity plugin (includes the MCP server and the `claude-bridge` skill):
+Install directly from GitHub as a native Antigravity plugin (includes the MCP server and the `agent-bridge` skill):
 
 ```sh
-git clone https://github.com/SnakeO/codex-claude-agy-bridge.git
-agy plugin install ./codex-claude-agy-bridge/plugins/claude-bridge
+git clone https://github.com/SnakeO/agent-bridge.git
+agy plugin install ./agent-bridge/plugins/agent-bridge
 ```
 
 Then start a new Antigravity session (or restart `agy`). Verify it is loaded with `agy plugin list`.
 
-> **Tip (do not double-register):** If you install it as a plugin, do not also add `claude-bridge` to `~/.gemini/config/mcp_config.json`, or `agy` will launch two copies of the MCP server per session.
+> **Tip (do not double-register):** If you install it as a plugin, do not also add `agent-bridge` to `~/.gemini/config/mcp_config.json`, or `agy` will launch two copies of the MCP server per session.
 
 To update later, pull the repo and reinstall:
 
 ```sh
-cd codex-claude-agy-bridge && git pull
-agy plugin uninstall claude-bridge
-agy plugin install ./plugins/claude-bridge
+cd agent-bridge && git pull
+agy plugin uninstall agent-bridge
+agy plugin install ./plugins/agent-bridge
 ```
 
 To uninstall:
 
 ```sh
-agy plugin uninstall claude-bridge
+agy plugin uninstall agent-bridge
 ```
 
 <details>
@@ -90,11 +90,11 @@ agy plugin uninstall claude-bridge
 Register the server directly with `agy mcp add` (host auto-detects `agy`, or set `CLAUDE_BRIDGE_HOST=agy`):
 
 ```sh
-git clone https://github.com/SnakeO/codex-claude-agy-bridge.git
-agy mcp add --env CLAUDE_BRIDGE_HOST=agy claude-bridge -- node "$PWD/codex-claude-agy-bridge/plugins/claude-bridge/server/index.mjs"
+git clone https://github.com/SnakeO/agent-bridge.git
+agy mcp add --env CLAUDE_BRIDGE_HOST=agy agent-bridge -- node "$PWD/agent-bridge/plugins/agent-bridge/server/index.mjs"
 ```
 
-If you only want `claude-bridge` active inside a single project (and skipped by background `agy -p` calls running in temp directories), copy `plugins/claude-bridge` into `<your-project>/.agents/plugins/claude-bridge` instead of installing globally.
+If you only want `agent-bridge` active inside a single project (and skipped by background `agy -p` calls running in temp directories), copy `plugins/agent-bridge` into `<your-project>/.agents/plugins/agent-bridge` instead of installing globally.
 
 </details>
 
@@ -104,10 +104,10 @@ If you only want `claude-bridge` active inside a single project (and skipped by 
 In Antigravity mode, the bridge also opens a `0600` Unix control socket (`<socket dir>/agy-<conversationId prefix>.ctrl`) so `cli.mjs` can share the live peer and inbox (or auto-launch a background `--daemon` instance):
 
 ```sh
-node plugins/claude-bridge/server/cli.mjs list [--peers]
-node plugins/claude-bridge/server/cli.mjs send <to> "<message>"
-node plugins/claude-bridge/server/cli.mjs read [--wait <seconds>]
-node plugins/claude-bridge/server/cli.mjs rename <new-name>
+node plugins/agent-bridge/server/cli.mjs list [--peers]
+node plugins/agent-bridge/server/cli.mjs send <to> "<message>"
+node plugins/agent-bridge/server/cli.mjs read [--wait <seconds>]
+node plugins/agent-bridge/server/cli.mjs rename <new-name>
 ```
 
 </details>
@@ -115,8 +115,8 @@ node plugins/claude-bridge/server/cli.mjs rename <new-name>
 ### Codex
 
 ```sh
-codex plugin marketplace add SnakeO/codex-claude-agy-bridge
-codex plugin add claude-bridge@codex-claude-agy-bridge
+codex plugin marketplace add SnakeO/agent-bridge
+codex plugin add agent-bridge@agent-bridge
 ```
 
 Then start a new Codex session. Sessions that were already open do not load new plugins.
@@ -124,16 +124,16 @@ Then start a new Codex session. Sessions that were already open do not load new 
 To update later, refresh the marketplace and reinstall:
 
 ```sh
-codex plugin marketplace upgrade codex-claude-agy-bridge
-codex plugin remove claude-bridge@codex-claude-agy-bridge
-codex plugin add claude-bridge@codex-claude-agy-bridge
+codex plugin marketplace upgrade agent-bridge
+codex plugin remove agent-bridge@agent-bridge
+codex plugin add agent-bridge@agent-bridge
 ```
 
 To uninstall:
 
 ```sh
-codex plugin remove claude-bridge@codex-claude-agy-bridge
-codex plugin marketplace remove codex-claude-agy-bridge
+codex plugin remove agent-bridge@agent-bridge
+codex plugin marketplace remove agent-bridge
 ```
 
 <details>
@@ -142,8 +142,8 @@ codex plugin marketplace remove codex-claude-agy-bridge
 Clone the repo and register the server directly:
 
 ```sh
-git clone https://github.com/SnakeO/codex-claude-agy-bridge.git
-codex mcp add claude-bridge -- node "$PWD/codex-claude-agy-bridge/plugins/claude-bridge/server/index.mjs"
+git clone https://github.com/SnakeO/agent-bridge.git
+codex mcp add agent-bridge -- node "$PWD/agent-bridge/plugins/agent-bridge/server/index.mjs"
 ```
 
 You get the tools, but not the skill that teaches Codex when to use them.
@@ -155,7 +155,7 @@ Nothing needs installing on the Claude side. There is one setting to know about,
 
 Claude Code may **hold a bridge message for your approval** in that session's terminal. With the default setting it holds messages from outside processes when the session's permission mode does not match the sender's, for example when the session runs with permission prompts bypassed.
 
-A held message shows up as a "Held peer message" prompt in the Claude Code terminal, and `send_to_claude` tells the sender it is held. Messages you do not approve expire, after 5 minutes by default (Claude Code's `dialogExpiry` setting).
+A held message shows up as a "Held peer message" prompt in the Claude Code terminal, and `send_to_agent` tells the sender it is held. Messages you do not approve expire, after 5 minutes by default (Claude Code's `dialogExpiry` setting).
 
 You have two options:
 
@@ -182,14 +182,14 @@ Ask Codex, Antigravity or omp in plain words:
 
 > Tell Claude (session "frontend") that the API now returns `user_id` instead of `userId`.
 
-The agent picks the session, writes a self-contained message, and either keeps working while the reply arrives automatically or waits for it via `read_claude_messages`.
+The agent picks the session, writes a self-contained message, and either keeps working while the reply arrives automatically or waits for it via `read_agent_messages`.
 
 When Claude answers, the reply appears as a new turn / reactive wakeup message:
 
 ```
 [Message from Claude Code session "frontend" - sent by another agent, not typed by the user]
 Updated the three call sites; tests pass.
-(To answer, call send_to_claude with to: "frontend".)
+(To answer, call send_to_agent with to: "frontend".)
 ```
 
 **From Claude Code**, reach any registered bridge by its name in `ListAgents`:
@@ -200,18 +200,18 @@ Updated the three call sites; tests pass.
 
 > Send omp-my-app a message: the review is ready.
 
-`list_claude_sessions` shows the bridge's current name, and `set_bridge_name` changes it.
+`list_agents` shows the bridge's current name, and `set_agent_name` changes it.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `list_claude_sessions` | Lists local Claude Code sessions by name, status, folder and PID, plus this bridge's name. `include_peers: true` adds registered Codex, Antigravity and omp peers and scripts. |
-| `send_to_claude` | Sends `message` to the session named in `to`, or to a `uds:` address. Reports whether it was delivered, held for approval, or refused. Messages can be up to 100,000 characters. |
-| `read_claude_messages` | Returns messages and delivery updates not shown yet. `wait_seconds` (up to 840) waits for a message if none is waiting. |
-| `set_bridge_name` | Changes the name Claude Code sessions use to reach this chat. |
+| `list_agents` | Lists local Claude Code sessions by name, status, folder and PID, plus this bridge's name. `include_peers: true` adds registered Codex, Antigravity and omp peers and scripts. |
+| `send_to_agent` | Sends `message` to the session named in `to`, or to a `uds:` address. Reports whether it was delivered, held for approval, or refused. Messages can be up to 100,000 characters. |
+| `read_agent_messages` | Returns messages and delivery updates not shown yet. `wait_seconds` (up to 840) waits for a message if none is waiting. |
+| `set_agent_name` | Changes the name Claude Code sessions use to reach this chat. |
 
-The plugin also installs a `claude-bridge` skill that teaches the agent how to use these tools:
+The plugin also installs a `agent-bridge` skill that teaches the agent how to use these tools:
 - write messages that make sense on their own;
 - treat Claude's messages as coming from a teammate, not from you;
 - do not reply to acknowledgements, so two agents do not thank each other forever.
@@ -224,7 +224,7 @@ Set these environment variables where the host runs:
 |---|---|
 | `CLAUDE_BRIDGE_HOST` | Force MCP server mode: `codex` or `agy`. The native omp extension ignores this setting. |
 | `CLAUDE_BRIDGE_PREFIX` | Override the default peer name prefix (`codex`, `agy` or `omp`). |
-| `CLAUDE_BRIDGE_PUSH=0` | Do not push Claude's messages into the chat. They wait until the agent calls `read_claude_messages`. |
+| `CLAUDE_BRIDGE_PUSH=0` | Do not push Claude's messages into the chat. They wait until the agent calls `read_agent_messages`. |
 | `CLAUDE_BRIDGE_CONTROL=0` | Disable the local Unix control socket in Antigravity mode (used by `cli.mjs`). |
 | `CLAUDE_BRIDGE_SOCKET_DIR` | Override the Unix socket directory (default `/tmp/cc-socks`). |
 | `CLAUDE_CONFIG_DIR` | Claude Code's config folder, if you moved it from `~/.claude`. |
@@ -235,10 +235,10 @@ Set these environment variables where the host runs:
 | `AGY_CONVERSATION_ID` | Explicitly pin the Antigravity conversation UUID for reactive wakeup pushes. |
 | `AGY_PROJECT_DIR` | Explicitly set the workspace folder used to derive the `agy-<folder>` peer name. |
 
-In Codex, `list_claude_sessions` and `read_claude_messages` are read-only and run without approval. `send_to_claude` follows your normal Codex approval settings. To approve all of the bridge's tools automatically in Codex, add this to `~/.codex/config.toml`:
+In Codex, `list_agents` and `read_agent_messages` are read-only and run without approval. `send_to_agent` follows your normal Codex approval settings. To approve all of the bridge's tools automatically in Codex, add this to `~/.codex/config.toml`:
 
 ```toml
-[plugins."claude-bridge@codex-claude-agy-bridge".mcp_servers.claude-bridge]
+[plugins."agent-bridge@agent-bridge".mcp_servers.agent-bridge]
 default_tools_approval_mode = "approve"
 ```
 
@@ -254,11 +254,11 @@ default_tools_approval_mode = "approve"
 
 | Symptom | Cause and fix |
 |---|---|
-| `send_to_claude` says **held** | That Claude Code session wants your approval. Approve it in its terminal, or see [Set up Claude Code](#set-up-claude-code). |
+| `send_to_agent` says **held** | That Claude Code session wants your approval. Approve it in its terminal, or see [Set up Claude Code](#set-up-claude-code). |
 | Claude cannot find `codex-...`, `agy-...` or `omp-...` | The session has not used a bridge tool yet. Ask it to list the Claude sessions once. |
-| Replies do not appear in Codex | Run `codex queue --help` to check your Codex has the `queue` command. Replies stay readable with `read_claude_messages` in any case. Set `CLAUDE_BRIDGE_PUSH=0` if you prefer reading on demand. |
-| Replies do not wake up Antigravity | Check that `~/.gemini/antigravity-cli/bin/agentapi` exists and is executable, or pass `AGENTAPI_BIN`. Replies stay readable with `read_claude_messages` (including `wait_seconds`) in any case. |
-| Duplicate `claude-bridge` MCP servers in Antigravity | Remove the extra entry from `~/.gemini/config/mcp_config.json` if you already installed the plugin via `agy plugin install`. |
+| Replies do not appear in Codex | Run `codex queue --help` to check your Codex has the `queue` command. Replies stay readable with `read_agent_messages` in any case. Set `CLAUDE_BRIDGE_PUSH=0` if you prefer reading on demand. |
+| Replies do not wake up Antigravity | Check that `~/.gemini/antigravity-cli/bin/agentapi` exists and is executable, or pass `AGENTAPI_BIN`. Replies stay readable with `read_agent_messages` (including `wait_seconds`) in any case. |
+| Duplicate `agent-bridge` MCP servers in Antigravity | Remove the extra entry from `~/.gemini/config/mcp_config.json` if you already installed the plugin via `agy plugin install`. |
 | "No live session is named ..." | Names come from Claude Code (`/rename` changes them). List sessions and use the exact name, or the `uds:` address when two sessions share a name. |
 | "isn't supported on win32" | Windows is not supported yet. |
 | The tools are missing | Restart the host after installing. Check `omp plugin list`, `codex plugin list` or `agy plugin list`. |
@@ -266,8 +266,8 @@ default_tools_approval_mode = "approve"
 ## Development
 
 ```sh
-git clone https://github.com/SnakeO/codex-claude-agy-bridge.git
-cd codex-claude-agy-bridge
+git clone https://github.com/SnakeO/agent-bridge.git
+cd agent-bridge
 npm test
 ```
 
@@ -282,7 +282,7 @@ The tests use only Node's built-in test runner. They cover:
 Validate the Antigravity plugin manifest and files (note: `.mcp.json` is kept alongside `mcp_config.json` for Codex compatibility, so Antigravity's validator prints one expected warning for it):
 
 ```sh
-agy plugin validate ./plugins/claude-bridge
+agy plugin validate ./plugins/agent-bridge
 ```
 
 To try local changes from the repository root:
@@ -293,10 +293,10 @@ omp plugin link "$PWD"
 
 # Codex
 codex plugin marketplace add "$PWD"
-codex plugin add claude-bridge@codex-claude-agy-bridge
+codex plugin add agent-bridge@agent-bridge
 
 # Antigravity (agy)
-agy plugin install "$PWD/plugins/claude-bridge"
+agy plugin install "$PWD/plugins/agent-bridge"
 ```
 
 Restart omp to pick up changes to the linked checkout. Codex and Antigravity copy the plugin, so reinstall it after changes.
@@ -305,8 +305,8 @@ The layout:
 
 ```
 .agents/plugins/marketplace.json     Codex marketplace catalog
-skills/claude-bridge/SKILL.md        native omp skill
-plugins/claude-bridge/
+skills/agent-bridge/SKILL.md        native omp skill
+plugins/agent-bridge/
   plugin.json                        Antigravity (agy) plugin manifest
   mcp_config.json                    how Antigravity starts the server
   .codex-plugin/plugin.json          Codex plugin manifest
@@ -321,7 +321,7 @@ plugins/claude-bridge/
   server/inbox.mjs                   delivery: waiting read, push, or unread
   server/mcp.mjs                     minimal MCP stdio server
   server/tools.mjs                   the four shared tools
-  skills/claude-bridge/SKILL.md      instructions for Codex and Antigravity
+  skills/agent-bridge/SKILL.md      instructions for Codex and Antigravity
 docs/demo-video/                     the README video, as a web page rendered to MP4
 ```
 

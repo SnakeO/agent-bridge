@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Claude Bridge demo</title>
+<title>AgentBridge demo</title>
 <!--
   The README demo, as a page. A paused GSAP timeline drives everything; window.seek(t) draws time t and
   window.DURATION is the length. Open it with ?t=12.5 to see one moment, or ?play to watch it in real time.
@@ -152,12 +152,12 @@
         <div class="ln"> </div>
         <div class="ublock" id="u1"><div class="ln" id="c1"><b class="up">›</b> Sessions expire instantly. Ask Claude in ~/api how it sets exp.</div></div>
         <div class="ln"> </div>
-        <div class="ln" id="c2"><span class="bul" data-run="3.05,3.55">•</span> <b class="vb" data-run="3.05,3.55" data-a="Calling" data-b="Called">Called</b> <span class="srv">claude-bridge.</span><span class="tool">list_claude_sessions</span><span class="dimc">({})</span></div>
+        <div class="ln" id="c2"><span class="bul" data-run="3.05,3.55">•</span> <b class="vb" data-run="3.05,3.55" data-a="Calling" data-b="Called">Called</b> <span class="srv">agent-bridge.</span><span class="tool">list_agents</span><span class="dimc">({})</span></div>
         <div class="ln dimc" id="c3">  └ Claude Code sessions (2):</div>
         <div class="ln dimc" id="c4">    - "api": idle, ~/api (pid 41822)</div>
         <div class="ln dimc" id="c5">    - "web": busy, ~/web (pid 41907)</div>
         <div class="ln"> </div>
-        <div class="ln" id="c6"><span class="bul" data-run="4.8,6.02">•</span> <b class="vb" data-run="4.8,6.02" data-a="Calling" data-b="Called">Called</b> <span class="srv">claude-bridge.</span><span class="tool">send_to_claude</span><span class="dimc">({"to":"api",…})</span></div>
+        <div class="ln" id="c6"><span class="bul" data-run="4.8,6.02">•</span> <b class="vb" data-run="4.8,6.02" data-a="Calling" data-b="Called">Called</b> <span class="srv">agent-bridge.</span><span class="tool">send_to_agent</span><span class="dimc">({"to":"api",…})</span></div>
         <div class="ln dimc" id="c7">  └ Delivered to "api". Its reply arrives in this thread as a new turn, …</div>
         <div class="ln"> </div>
         <div class="ln" id="c8">• I asked the api session how it sets exp. Its reply will come here.</div>
@@ -167,7 +167,7 @@
           <div class="ln" id="c10"><span class="lav">  not typed by the user]</span></div>
           <div class="ln" id="c11">  exp is in seconds, the JWT standard (src/tokens.ts:18). Date.now()</div>
           <div class="ln" id="c12">  is in ms, so compare exp * 1000.</div>
-          <div class="ln dimc" id="c13">  (To answer, call send_to_claude with to: "api".)</div>
+          <div class="ln dimc" id="c13">  (To answer, call send_to_agent with to: "api".)</div>
         </div>
         <div class="ln"> </div>
         <div class="ln" id="c14"><span class="grn">•</span> <b>Edited</b> src/auth.ts <span class="dimc">(</span><span class="grn">+1</span> <span class="red">-1</span><span class="dimc">)</span></div>
@@ -196,7 +196,7 @@
         <div class="ln"><span class="wht">⏺</span> Added a limiter to POST /login: 5 attempts a minute per IP.</div>
         <div class="ln"> </div>
         <div class="qblock" id="q1">
-          <div class="ln" id="k0"><span class="tint">codex-my-app</span><span class="dimc">  Codex · claude-bridge</span></div>
+          <div class="ln" id="k0"><span class="tint">codex-my-app</span><span class="dimc">  Codex · agent-bridge</span></div>
           <div class="ln wht" id="k1">How does the api set exp on login tokens? In my-app,</div>
           <div class="ln wht" id="k2">src/auth.ts:42 treats every token as expired.</div>
         </div>
@@ -226,7 +226,7 @@
     <div class="wl" id="wl1">MCP</div>
     <div class="wl" id="wl2">local socket</div>
     <div class="node" id="nCx"><div class="nglow"></div><div class="ni dark">&gt;_</div><div class="nt">Codex</div><div class="ns">codex-my-app</div></div>
-    <div class="node" id="nBr"><div class="nglow"></div><img class="ni" src="assets/icon.svg" alt=""><div class="nt">claude-bridge</div><div class="ns">Codex plugin</div></div>
+    <div class="node" id="nBr"><div class="nglow"></div><img class="ni" src="assets/icon.svg" alt=""><div class="nt">agent-bridge</div><div class="ns">Codex plugin</div></div>
     <div class="node" id="nCc"><div class="nglow"></div><div class="ni dark"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M12 15h5" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="nt">Claude Code</div><div class="ns">api</div></div>
     <div class="ring" id="ringCc"></div>
     <div class="ring" id="ringCx"></div>
@@ -240,11 +240,11 @@
     <div class="ering" id="er1"></div><div class="ering" id="er2"></div>
     <div id="eicon"><img src="assets/icon.svg" alt=""></div>
     <div id="wm">
-      <div class="wmt end-i">Claude Bridge</div>
-      <div class="wms end-i">A Codex plugin for two-way chat with your Claude Code sessions.</div>
-      <div class="cmd end-i"><span class="d">$ </span>codex plugin marketplace add SnakeO/codex-claude-bridge
-<span class="d">$ </span>codex plugin add claude-bridge@codex-claude-bridge</div>
-      <div class="plat end-i">macOS · Linux · No dependencies · github.com/SnakeO/codex-claude-bridge</div>
+      <div class="wmt end-i">AgentBridge</div>
+      <div class="wms end-i">Local chat for Codex, Claude Code, Antigravity and omp.</div>
+      <div class="cmd end-i"><span class="d">$ </span>codex plugin marketplace add SnakeO/agent-bridge
+<span class="d">$ </span>codex plugin add agent-bridge@agent-bridge</div>
+      <div class="plat end-i">macOS · Linux · No dependencies · github.com/SnakeO/agent-bridge</div>
     </div>
   </div>
 </div>

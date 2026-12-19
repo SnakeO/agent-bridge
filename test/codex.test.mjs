@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { queueMessage, threadCwd, threadIdOf } from '../plugins/claude-bridge/server/codex.mjs';
-import { formatPush } from '../plugins/claude-bridge/server/bridge.mjs';
+import { queueMessage, threadCwd, threadIdOf } from '../plugins/agent-bridge/server/codex.mjs';
+import { formatPush } from '../plugins/agent-bridge/server/bridge.mjs';
 import { tempDir } from './helpers.mjs';
 
 const THREAD = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
@@ -34,7 +34,7 @@ test('formatPush labels the sender and says how to answer', () => {
     { from: 'uds:/tmp/cc-socks/1.sock', fromName: 'main', text: 'Done: tests pass.' },
     { from: 'uds:/tmp/cc-socks/2.sock', text: 'second' },
   ]);
-  assert.match(text, /^\[Message from Claude Code session "main" - sent by another agent, not typed by the user\]\nDone: tests pass\.\n\(To answer, call send_to_claude with to: "main"\.\)/);
+  assert.match(text, /^\[Message from Claude Code session "main" - sent by another agent, not typed by the user\]\nDone: tests pass\.\n\(To answer, call send_to_agent with to: "main"\.\)/);
   assert.match(text, /session "uds:\/tmp\/cc-socks\/2\.sock"/);
 });
 

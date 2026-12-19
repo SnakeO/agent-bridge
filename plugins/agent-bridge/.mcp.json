@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "claude-bridge": {
+    "agent-bridge": {
       "command": "/bin/sh",
       "args": ["-c", "exec \"${CODEX_MCP_NODE_PATH:-node}\" ./server/index.mjs"],
       "cwd": ".",
@@ -8,8 +8,8 @@
       "startup_timeout_sec": 20,
       "tool_timeout_sec": 900,
       "tools": {
-        "list_claude_sessions": { "approval_mode": "approve" },
-        "read_claude_messages": { "approval_mode": "approve" }
+        "list_agents": { "approval_mode": "approve" },
+        "read_agent_messages": { "approval_mode": "approve" }
       }
     }
   }

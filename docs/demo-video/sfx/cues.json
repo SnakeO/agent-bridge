@@ -5,8 +5,8 @@
   "cues": [
     {"at": 0.6, "sound": "thock-1", "gain_db": -8.4, "length": 1.9, "why": "typing the prompt into Codex (thocky keys)"},
     {"at": 2.65, "sound": "click-2", "gain_db": -9.4, "length": 0.2, "why": "Enter sends the prompt"},
-    {"at": 3.5, "sound": "tick-2", "gain_db": -10.5, "why": "list_claude_sessions finds the api session"},
-    {"at": 4.95, "sound": "pop-1", "gain_db": -6.9, "why": "Codex's message pops out of send_to_claude"},
+    {"at": 3.5, "sound": "tick-2", "gain_db": -10.5, "why": "list_agents finds the api session"},
+    {"at": 4.95, "sound": "pop-1", "gain_db": -6.9, "why": "Codex's message pops out of send_to_agent"},
     {"at": 5.3, "sound": "swoosh-1", "gain_db": -11.5, "length": 0.7, "why": "it flies to Claude"},
     {"at": 6.0, "sound": "received-2", "gain_db": -9.6, "why": "it lands in the Claude Code session"},
     {"at": 7.4, "sound": "tick-2", "gain_db": -12.5, "why": "Read finished"},

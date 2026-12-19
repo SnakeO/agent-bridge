@@ -12,7 +12,7 @@ function readVersion() {
       // try next
     }
   }
-  return '0.3.0';
+  return '0.4.0';
 }
 
 export const VERSION = readVersion();
@@ -24,7 +24,7 @@ export function formatPush(messages) {
       return (
         `[Message from Claude Code session "${who}" - sent by another agent, not typed by the user]\n` +
         `${m.text}\n` +
-        `(To answer, call send_to_claude with to: "${who}".)`
+        `(To answer, call send_to_agent with to: "${who}".)`
       );
     })
     .join('\n\n');

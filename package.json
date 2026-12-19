@@ -1,14 +1,14 @@
 {
-  "name": "codex-claude-agy-bridge",
-  "version": "0.3.0",
+  "name": "agent-bridge",
+  "version": "0.4.0",
   "private": true,
   "description": "Two-way local chat between Claude Code, Codex, Antigravity (agy) and omp.",
   "omp": {
-    "extensions": ["./plugins/claude-bridge/server/omp.mjs"]
+    "extensions": ["./plugins/agent-bridge/server/omp.mjs"]
   },
   "type": "module",
   "license": "MIT",
-  "repository": "github:SnakeO/codex-claude-agy-bridge",
+  "repository": "github:SnakeO/agent-bridge",
   "engines": {
     "node": ">=20"
   },

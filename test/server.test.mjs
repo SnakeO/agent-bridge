@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { readProcStart, socketAddress } from '../plugins/claude-bridge/server/peer.mjs';
+import { readProcStart, socketAddress } from '../plugins/agent-bridge/server/peer.mjs';
 import { claudeFrame, fakeClaude, tempDir, waitFor, writeLines, writeRecord } from './helpers.mjs';
 
-const SERVER = new URL('../plugins/claude-bridge/server/index.mjs', import.meta.url).pathname;
+const SERVER = new URL('../plugins/agent-bridge/server/index.mjs', import.meta.url).pathname;
 const THREAD = '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
 
 /** The MCP server as Codex runs it, with a fake Claude Code session and a stub `codex` binary. */
@@ -79,22 +79,22 @@ test('end to end: list, send, pushed reply, waiting read, cleanup', async (t) =>
   const s = await startServer(t);
 
   const init = await s.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: 'test' } });
-  assert.equal(init.result.serverInfo.name, 'claude-bridge');
+  assert.equal(init.result.serverInfo.name, 'agent-bridge');
   assert.match(init.result.instructions, /not the user/);
   const list = await s.request('tools/list');
-  assert.deepEqual(list.result.tools.map((tool) => tool.name), ['list_claude_sessions', 'send_to_claude', 'read_claude_messages', 'set_bridge_name']);
+  assert.deepEqual(list.result.tools.map((tool) => tool.name), ['list_agents', 'send_to_agent', 'read_agent_messages', 'set_agent_name']);
 
   // Nothing registers until Codex calls a tool, so idle threads stay out of Claude Code's list
   assert.equal(s.record(), undefined);
 
   // The first call tells the bridge its thread, and it registers under the thread's folder name
-  const sessions = await s.call('list_claude_sessions');
+  const sessions = await s.call('list_agents');
   assert.match(sessions.content[0].text, /This bridge is "codex-my-project"/);
   assert.match(sessions.content[0].text, /"fake-claude": idle, \/work\/app/);
   assert.equal(s.record().name, 'codex-my-project');
   assert.equal(s.record().cwd, '/work/My Project');
 
-  const sent = await s.call('send_to_claude', { to: 'fake-claude', message: 'Can you review src/a.js?' });
+  const sent = await s.call('send_to_agent', { to: 'fake-claude', message: 'Can you review src/a.js?' });
   assert.match(sent.content[0].text, /^Delivered to "fake-claude"/);
   await waitFor(() => s.claude.frames.length === 1, { what: 'frame at fake Claude' });
   const frame = s.claude.frames[0];
@@ -107,28 +107,28 @@ test('end to end: list, send, pushed reply, waiting read, cleanup', async (t) =>
   assert.deepEqual(queued.slice(0, 4), ['queue', '--thread', THREAD, '--message']);
   assert.match(queued[4], /^\[Message from Claude Code session "fake-claude"[^\n]*\]\nLGTM, one nit\.\n/);
 
-  const afterPush = await s.call('read_claude_messages');
+  const afterPush = await s.call('read_agent_messages');
   assert.match(afterPush.content[0].text, /No new messages[\s\S]*1 message was pushed into this Codex thread/);
 
   // A reply while a read is waiting goes to the read, not into the thread
-  const reading = s.call('read_claude_messages', { wait_seconds: 10 });
+  const reading = s.call('read_agent_messages', { wait_seconds: 10 });
   await new Promise((r) => setTimeout(r, 200));
   await writeLines(bridgeSocket, [claudeFrame({ from: socketAddress(s.claude.socketPath), fromName: 'fake-claude', text: 'Second thought.' })]);
   const read = await reading;
-  assert.match(read.content[0].text, /1 new message from Claude Code:\n\nFrom "fake-claude" at [\d:]+ \(reply with send_to_claude, to: "fake-claude"\):\nSecond thought\./);
+  assert.match(read.content[0].text, /1 new message from agents:\n\nFrom "fake-claude" at [\d:]+ \(reply with send_to_agent, to: "fake-claude"\):\nSecond thought\./);
   await new Promise((r) => setTimeout(r, 800));
   assert.equal(s.queuedCalls().length, 1);
 
   // Renaming, and its validation
-  const bad = await s.call('set_bridge_name', { name: 'Not OK' });
+  const bad = await s.call('set_agent_name', { name: 'Not OK' });
   assert.equal(bad.isError, true);
-  const taken = await s.call('set_bridge_name', { name: 'fake-claude' });
+  const taken = await s.call('set_agent_name', { name: 'fake-claude' });
   assert.match(taken.content[0].text, /already named "fake-claude"/);
-  const renamed = await s.call('set_bridge_name', { name: 'codex-reviewer' });
+  const renamed = await s.call('set_agent_name', { name: 'codex-reviewer' });
   assert.match(renamed.content[0].text, /now "codex-reviewer"/);
   assert.equal(s.record().name, 'codex-reviewer');
 
-  const tooLong = await s.call('send_to_claude', { to: 'fake-claude', message: 'x'.repeat(100_001) });
+  const tooLong = await s.call('send_to_agent', { to: 'fake-claude', message: 'x'.repeat(100_001) });
   assert.equal(tooLong.isError, true);
 
   // Codex closing stdin shuts the bridge down and removes its socket and record
@@ -143,7 +143,7 @@ test('end to end: list, send, pushed reply, waiting read, cleanup', async (t) =>
 test('SIGTERM removes the socket and registry record', async (t) => {
   const s = await startServer(t);
   await s.request('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
-  await s.call('list_claude_sessions');
+  await s.call('list_agents');
   const socket = s.record().messagingSocketPath;
   assert.equal(fs.existsSync(socket), true);
   s.child.kill('SIGTERM');

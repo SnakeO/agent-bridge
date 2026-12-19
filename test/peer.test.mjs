@@ -17,7 +17,7 @@ import {
   socketPathOf,
   uniqueName,
   wrapContent,
-} from '../plugins/claude-bridge/server/peer.mjs';
+} from '../plugins/agent-bridge/server/peer.mjs';
 import { claudeFrame, deadPid, fakeClaude, tempDir, waitFor, writeLines, writeRecord } from './helpers.mjs';
 
 test('socket addresses percent-encode unusual bytes and decode back', () => {
@@ -166,8 +166,8 @@ test('createPeer registers, sends, receives and cleans up', async (t) => {
   assert.equal(record.name, 'codex-test');
   assert.equal(record.cwd, '/project');
   assert.equal(record.procStart, 'peer-start');
-  assert.equal(record.entrypoint, 'codex-claude-agy-bridge');
-  assert.equal(record.version, 'codex-claude-agy-bridge@9.9.9');
+  assert.equal(record.entrypoint, 'agent-bridge');
+  assert.equal(record.version, 'agent-bridge@9.9.9');
   assert.equal(record.kind, undefined);
   assert.equal(record.messagingSocketPath, path.join(socks, '4000001.sock'));
   assert.equal(fs.statSync(record.messagingSocketPath).mode & 0o777, 0o600);

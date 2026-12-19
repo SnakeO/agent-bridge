@@ -1,12 +1,12 @@
 {
-  "name": "claude-bridge",
-  "version": "0.3.0",
+  "name": "agent-bridge",
+  "version": "0.4.0",
   "description": "Two-way local chat between Claude Code, Codex, Antigravity (agy) and Oh My Pi (omp).",
   "author": {
     "name": "Jacob Chapa",
     "url": "https://github.com/SnakeO"
   },
-  "homepage": "https://github.com/SnakeO/codex-claude-agy-bridge",
-  "repository": "https://github.com/SnakeO/codex-claude-agy-bridge",
+  "homepage": "https://github.com/SnakeO/agent-bridge",
+  "repository": "https://github.com/SnakeO/agent-bridge",
   "logo": "assets/icon.svg"
 }

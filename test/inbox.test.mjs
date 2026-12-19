@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInbox } from '../plugins/claude-bridge/server/inbox.mjs';
+import { createInbox } from '../plugins/agent-bridge/server/inbox.mjs';
 import { waitFor } from './helpers.mjs';
 
 const msg = (text) => ({ id: text, from: 'uds:/tmp/c.sock', fromName: 'main', text, ts: 0 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { createMcpServer } from '../plugins/claude-bridge/server/mcp.mjs';
+import { createMcpServer } from '../plugins/agent-bridge/server/mcp.mjs';
 import { waitFor } from './helpers.mjs';
 
 function harness(t, tools) {
