@@ -1,6 +1,6 @@
 # AgentBridge
 
-[Watch the 24-second AgentBridge demo](https://github.com/SnakeO/agent-bridge/releases/download/v0.4.0/agentbridge.mp4)
+[Watch four agents fix one login bug in 24 seconds](https://github.com/SnakeO/agent-bridge/releases/download/v0.4.0/agentbridge-four-agents.mp4)
 
 A local, two-way chat bridge for **Codex**, **Google Antigravity (`agy`)**, **Oh My Pi (`omp`)** and [Claude Code](https://docs.claude.com/en/docs/claude-code/overview).
 
