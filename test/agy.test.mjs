@@ -7,6 +7,7 @@ import {
   controlSocketPathFor,
   conversationCwd,
   conversationIdOf,
+  discoverDaemonEnv,
   fallbackConversationInfo,
   queueMessage,
 } from '../plugins/agent-bridge/server/agy.mjs';
@@ -24,7 +25,7 @@ test('conversationIdOf validates UUIDs and falls back cleanly', () => {
   assert.equal(conversationIdOf(undefined), undefined);
 });
 
-test('fallbackConversationInfo matches preferredCwd and active presence locks', (t) => {
+test('fallbackConversationInfo matches preferredCwd and refuses unrelated sessions', (t) => {
   const dataDir = tempDir(t);
   fs.mkdirSync(path.join(dataDir, 'cache'), { recursive: true });
   fs.mkdirSync(path.join(dataDir, 'presence'), { recursive: true });
@@ -39,8 +40,39 @@ test('fallbackConversationInfo matches preferredCwd and active presence locks', 
   const hit = fallbackConversationInfo('/work/my-app', { AGY_DATA_DIR: dataDir });
   assert.deepEqual(hit, { conversationId: CONV, cwd: '/work/my-app' });
 
-  const byLock = fallbackConversationInfo(undefined, { AGY_DATA_DIR: dataDir });
-  assert.deepEqual(byLock, { conversationId: CONV, cwd: '/work/my-app' });
+  const unknown = fallbackConversationInfo(undefined, { AGY_DATA_DIR: dataDir });
+  assert.deepEqual(unknown, { conversationId: undefined, cwd: undefined });
+
+  const unmatched = fallbackConversationInfo('/work/unseen', { AGY_DATA_DIR: dataDir });
+  assert.deepEqual(unmatched, { conversationId: undefined, cwd: '/work/unseen' });
+});
+
+test('discoverDaemonEnv resolves LS address and CSRF token from ancestor daemon file', async (t) => {
+  const dataDir = tempDir(t);
+  fs.mkdirSync(path.join(dataDir, 'daemon'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dataDir, 'daemon', 'cli_61909.json'),
+    JSON.stringify({ pid: process.pid, httpPort: 61909, httpsPort: 0, csrfToken: 'tok-123' })
+  );
+  fs.writeFileSync(
+    path.join(dataDir, 'daemon', 'cli_99999.json'),
+    JSON.stringify({ pid: 9999999, httpPort: 99999, httpsPort: 0, csrfToken: 'wrong' })
+  );
+
+  const found = await discoverDaemonEnv({ ppid: process.pid, env: { AGY_DATA_DIR: dataDir } });
+  assert.deepEqual(found, {
+    ANTIGRAVITY_LS_ADDRESS: 'localhost:61909',
+    ANTIGRAVITY_CSRF_TOKEN: 'tok-123',
+  });
+
+  const explicit = await discoverDaemonEnv({
+    ppid: 9999998,
+    env: { AGY_DATA_DIR: dataDir, ANTIGRAVITY_LS_ADDRESS: 'localhost:1111', ANTIGRAVITY_CSRF_TOKEN: 'env-tok' },
+  });
+  assert.deepEqual(explicit, {
+    ANTIGRAVITY_LS_ADDRESS: 'localhost:1111',
+    ANTIGRAVITY_CSRF_TOKEN: 'env-tok',
+  });
 });
 
 test('conversationCwd resolves workspace URI from agentapi metadata', async (t) => {
@@ -167,7 +199,7 @@ if (args[0] === 'get-conversation-metadata') {
   return { child, exited, request, call, claude, pushedCalls, record, env, socks };
 }
 
-test('agy end to end: lazy register, send, agentapi push, cli control socket, cleanup', async (t) => {
+test('agy end to end: eager startup register, send, agentapi push, cli control socket, cleanup', async (t) => {
   const s = await startAgyServer(t);
 
   const init = await s.request('initialize', {
@@ -178,14 +210,14 @@ test('agy end to end: lazy register, send, agentapi push, cli control socket, cl
   assert.equal(init.result.serverInfo.name, 'agent-bridge');
   assert.match(init.result.instructions, /not the user/);
 
-  // Nothing registers before the first tool call (keeps short-lived `agy -p` calls out of Claude's list)
-  assert.equal(s.record(), undefined);
+  // Registers eagerly on startup without waiting for a tool call
+  const startupRec = await waitFor(() => s.record(), { what: 'eager startup registration', timeoutMs: 5_000 });
+  assert.equal(startupRec.name, 'agy-agy-project');
+  assert.equal(startupRec.cwd, '/work/Agy Project');
 
   const sessions = await s.call('list_agents');
   assert.match(sessions.content[0].text, /This bridge is "agy-agy-project"/);
   assert.match(sessions.content[0].text, /"fake-claude": idle, \/work\/app/);
-  assert.equal(s.record().name, 'agy-agy-project');
-  assert.equal(s.record().cwd, '/work/Agy Project');
 
   // cli.mjs shares the same live peer via the control socket
   const ctrlSock = controlSocketPathFor(CONV, s.env);

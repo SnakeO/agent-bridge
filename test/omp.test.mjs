@@ -67,6 +67,17 @@ test('omp: concurrent first calls share a peer, held send, attributed follow-up,
   assert.equal(s.pushes.length, 1);
 });
 
+test('omp: registers on session_start for main session only', async (t) => {
+  const s = await startOmp(t);
+  s.ctx.agent.kind = 'sub';
+  await s.emit('session_start');
+  assert.equal(fs.existsSync(s.record), false);
+  s.ctx.agent.kind = 'main';
+  await s.emit('session_start');
+  assert.equal(fs.existsSync(s.record), true);
+  assert.equal(JSON.parse(fs.readFileSync(s.record, 'utf8')).name, 'omp-my-app');
+});
+
 test('omp: no cross-session inbox or subagent takeover with push disabled', async (t) => {
   const s = await startOmp(t, { push: false });
   s.ctx.agent.kind = 'sub';
@@ -75,9 +86,9 @@ test('omp: no cross-session inbox or subagent takeover with push disabled', asyn
   s.ctx.agent.kind = 'main';
   await s.call('list_agents');
   await s.reply('For the original session only.');
-  await s.emit('session_switch');
-  assert.equal(fs.existsSync(s.socket), false);
   s.ctx.cwd = '/work/Another';
+  await s.emit('session_switch');
+  assert.equal(fs.existsSync(s.socket), true);
   assert.match(await s.call('list_agents'), /"omp-another"/);
   assert.match(await s.call('read_agent_messages'), /^No new messages/);
   await s.reply('New inbox.');

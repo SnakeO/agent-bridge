@@ -86,7 +86,8 @@ function callControl(ctrlPath, payload) {
 async function main() {
   const [cmd = 'list', ...rest] = process.argv.slice(2);
   const host = await inspectHost();
-  const conversationId = process.env.AGY_CONVERSATION_ID || host.conversationId;
+  const conversationId =
+    process.env.AGY_CONVERSATION_ID || process.env.ANTIGRAVITY_CONVERSATION_ID || host.conversationId;
   const cwd = process.env.AGY_PROJECT_DIR || host.projectDir || process.cwd();
   const ctrlPath = await ensureDaemon(conversationId, cwd);
 

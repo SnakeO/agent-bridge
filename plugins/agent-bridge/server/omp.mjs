@@ -32,8 +32,18 @@ export default function agentBridge(pi) {
     if (pending) (await pending).close();
   }
 
+  function registerOnStart(_event, ctx) {
+    if (process.env.CLAUDE_BRIDGE_EAGER === '0') return;
+    if (ctx?.agent?.kind !== 'main') return;
+    return connect(ctx).catch(() => {});
+  }
+
+  pi.on('session_start', registerOnStart);
   pi.on('session_shutdown', disconnect);
-  pi.on('session_switch', disconnect);
+  pi.on('session_switch', async (event, ctx) => {
+    await disconnect();
+    await registerOnStart(event, ctx);
+  });
   pi.on('session_branch', (event) => {
     if (event.reason === 'fork' || event.reason === 'btw') return disconnect();
   });

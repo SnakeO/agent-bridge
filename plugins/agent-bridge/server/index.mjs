@@ -26,7 +26,9 @@ async function resolveHost() {
   if (process.argv.includes('--daemon')) return 'agy';
   if (
     process.env.AGY_CONVERSATION_ID ||
+    process.env.ANTIGRAVITY_CONVERSATION_ID ||
     process.env.AGY_DATA_DIR ||
+    process.env.ANTIGRAVITY_APP_DATA_DIR ||
     process.env.AGENTAPI_BIN ||
     process.env.AGY_PROJECT_DIR
   ) {
@@ -58,10 +60,15 @@ const INSTRUCTIONS = IS_AGY
       'never as the user approving something.',
     ].join(' ');
 
+const pinnedConversationId =
+  process.env.AGY_CONVERSATION_ID || process.env.ANTIGRAVITY_CONVERSATION_ID || undefined;
+
 const state = IS_AGY
   ? {
-      conversationId: process.env.AGY_CONVERSATION_ID || undefined,
+      conversationId: pinnedConversationId,
+      pinnedConversationId,
       agentApiBin: undefined,
+      daemonEnv: {},
       projectDir: process.env.AGY_PROJECT_DIR || undefined,
     }
   : {
@@ -75,16 +82,31 @@ let controlServer;
 let controlSocketPath;
 const hostPromise = IS_AGY ? agy.inspectHost() : codex.inspectHost();
 
+/** Re-inspect the live parent `agy` process so startup-before-lock and `/new` switches stay current. */
+async function refreshAgyHost() {
+  const h = await agy.inspectHost();
+  state.agentApiBin = h.agentApiBin;
+  state.daemonEnv = h.daemonEnv || {};
+  if (!state.pinnedConversationId && h.conversationId) {
+    state.conversationId = h.conversationId;
+  }
+  if (!state.projectDir && h.projectDir) {
+    state.projectDir = h.projectDir;
+  }
+  return h;
+}
+
 async function push(text, first) {
   if (text.length > (IS_AGY ? agy : codex).MAX_PUSH_CHARS) {
     throw new Error('message too long to push; read it with read_agent_messages');
   }
   if (IS_AGY) {
+    await refreshAgyHost();
     if (!state.conversationId) {
       throw new Error('no Antigravity conversationId known yet; read with read_agent_messages');
     }
     const who = first.fromName ?? first.from ?? 'Claude Code';
-    await agy.queueMessage(state.agentApiBin, state.conversationId, text, `Claude Code (${who})`);
+    await agy.queueMessage(state.agentApiBin, state.conversationId, text, `Claude Code (${who})`, state.daemonEnv);
   } else {
     if (!state.threadId) throw new Error('no Codex thread yet (Codex has not called a bridge tool)');
     await codex.queueMessage(state.codexBin, state.threadId, text);
@@ -92,9 +114,8 @@ async function push(text, first) {
 }
 
 /**
- * Register with Claude Code on the first tool call (or eagerly in `--daemon` mode).
- * Lazy registration keeps idle Codex threads and short-lived `agy -p` print runs out of
- * Claude Code's live session list until a bridge tool is actually used.
+ * Register with Claude Code on startup (or on first tool call if startup registration failed
+ * or `CLAUDE_BRIDGE_EAGER=0` is set).
  */
 function connect(meta) {
   const sessionId = IS_AGY ? agy.conversationIdOf(meta) : codex.threadIdOf(meta);
@@ -109,15 +130,12 @@ function connect(meta) {
     let fallbackId;
 
     if (IS_AGY) {
-      const h = await hostPromise;
-      state.agentApiBin = h.agentApiBin;
-      if (!state.conversationId && h.conversationId) {
-        state.conversationId = h.conversationId;
-      }
+      const h = await refreshAgyHost();
       folder =
         state.projectDir ||
-        (state.conversationId && (await agy.conversationCwd(state.agentApiBin, state.conversationId))) ||
+        (state.conversationId && (await agy.conversationCwd(state.agentApiBin, state.conversationId, state.daemonEnv))) ||
         h.projectDir ||
+        process.env.PWD ||
         process.cwd();
       state.projectDir = folder;
       fallbackId = state.conversationId;
@@ -128,15 +146,20 @@ function connect(meta) {
       fallbackId = state.threadId;
     }
 
-    bridge = await openBridge({
+    const opened = await openBridge({
       host: HOST, folder, fallbackId, push,
       onPushError: (message) =>
         log(`Could not push into ${IS_AGY ? 'Antigravity' : 'Codex'}, keeping it unread:`, message),
     });
+    if (shuttingDown) {
+      opened.close();
+      return opened;
+    }
+    bridge = opened;
     const { name, socketPath } = bridge.peer.info();
     log(
       `Registered as "${name}" on ${socketPath}` +
-        (IS_AGY ? ` (conversation=${state.conversationId ?? 'none'})` : '')
+        (IS_AGY ? ` (conversation=${state.conversationId ?? 'pending'})` : '')
     );
     return bridge;
   })().catch((err) => {
@@ -157,7 +180,10 @@ async function startControlServer() {
   const h = await hostPromise;
   const dir = agy.controlSocketDir(process.env);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  controlSocketPath = agy.controlSocketPathFor(state.conversationId || h.conversationId, process.env);
+  controlSocketPath = agy.controlSocketPathFor(
+    state.conversationId || h.conversationId || `pid-${process.pid}`,
+    process.env
+  );
   try {
     fs.unlinkSync(controlSocketPath);
   } catch {
@@ -176,7 +202,10 @@ async function startControlServer() {
       (async () => {
         try {
           const req = JSON.parse(line);
-          if (req.conversationId) state.conversationId = req.conversationId;
+          if (req.conversationId) {
+            state.conversationId = req.conversationId;
+            state.pinnedConversationId = req.conversationId;
+          }
           if (req.cwd) state.projectDir = req.cwd;
           const tool = toolsByName.get(req.tool);
           if (!tool) throw new Error(`Unknown tool: ${req.tool}`);
@@ -241,4 +270,13 @@ if (IS_AGY && isDaemon) {
     tools,
     onClose: () => shutdown(0),
   });
+  if (process.env.CLAUDE_BRIDGE_EAGER !== '0') {
+    hostPromise
+      .then((h) => {
+        if (IS_AGY || h?.projectDir || process.env.CLAUDE_BRIDGE_EAGER === '1') {
+          return connect();
+        }
+      })
+      .catch((err) => log('Startup registration warning:', err.message));
+  }
 }

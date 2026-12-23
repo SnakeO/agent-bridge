@@ -25,7 +25,7 @@ const LOCK_RE = /\/presence\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const AGY_PROC_RE = /(?:^|[\\/])(?:agy|antigravity)(?:\b|$)/i;
 
 export function agyDataDir(env = process.env) {
-  return env.AGY_DATA_DIR || path.join(os.homedir(), '.gemini', 'antigravity-cli');
+  return env.AGY_DATA_DIR || env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), '.gemini', 'antigravity-cli');
 }
 
 export function defaultAgentApiBin(env = process.env) {
@@ -45,6 +45,110 @@ export function controlSocketPathFor(conversationId, env = process.env) {
   return path.join(dir, `agy-${key || 'default'}.ctrl`);
 }
 
+async function parentPidOf(pid, platform) {
+  if (!Number.isInteger(pid) || pid <= 1) return undefined;
+  try {
+    if (platform === 'linux') {
+      const stat = await fs.promises.readFile(`/proc/${pid}/stat`, 'utf8');
+      const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      const ppid = Number(rest[1]);
+      return Number.isInteger(ppid) && ppid > 0 ? ppid : undefined;
+    }
+    const { stdout } = await execFileAsync('ps', ['-o', 'ppid=', '-p', String(pid)], { timeout: 2000 });
+    const ppid = Number(stdout.trim());
+    return Number.isInteger(ppid) && ppid > 0 ? ppid : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function ancestorPids(startPid, platform, maxDepth = 8) {
+  const pids = [];
+  const seen = new Set();
+  let current = startPid;
+  for (let i = 0; i < maxDepth && Number.isInteger(current) && current > 1 && !seen.has(current); i++) {
+    seen.add(current);
+    pids.push(current);
+    current = await parentPidOf(current, platform);
+  }
+  return pids;
+}
+
+/**
+ * Resolve ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN for `agentapi`.
+ * MCP servers spawned by `agy` do not inherit those env vars, so we look them up in
+ * `~/.gemini/antigravity-cli/daemon/*.json` by matching ancestor PIDs.
+ */
+export async function discoverDaemonEnv({ ppid = process.ppid, platform = process.platform, env = process.env } = {}) {
+  if (env.ANTIGRAVITY_LS_ADDRESS && env.ANTIGRAVITY_CSRF_TOKEN) {
+    return {
+      ANTIGRAVITY_LS_ADDRESS: env.ANTIGRAVITY_LS_ADDRESS,
+      ANTIGRAVITY_CSRF_TOKEN: env.ANTIGRAVITY_CSRF_TOKEN,
+    };
+  }
+
+  const daemonDir = path.join(agyDataDir(env), 'daemon');
+  let files;
+  try {
+    files = await fs.promises.readdir(daemonDir);
+  } catch {
+    return {};
+  }
+
+  const byPid = new Map();
+  await Promise.all(
+    files
+      .filter((f) => f.endsWith('.json'))
+      .map(async (f) => {
+        try {
+          const data = JSON.parse(await fs.promises.readFile(path.join(daemonDir, f), 'utf8'));
+          const port = data?.httpPort > 0 ? data.httpPort : data?.httpsPort > 0 ? data.httpsPort : 0;
+          if (Number.isInteger(data?.pid) && port > 0 && typeof data?.csrfToken === 'string' && data.csrfToken) {
+            const address = data.httpPort > 0 ? `localhost:${data.httpPort}` : `https://localhost:${data.httpsPort}`;
+            byPid.set(data.pid, {
+              ANTIGRAVITY_LS_ADDRESS: address,
+              ANTIGRAVITY_CSRF_TOKEN: data.csrfToken,
+            });
+          }
+        } catch {
+          // ignore malformed or transient daemon files
+        }
+      })
+  );
+
+  if (byPid.size === 0) return {};
+
+  const ancestors = await ancestorPids(ppid, platform);
+  for (const pid of ancestors) {
+    const match = byPid.get(pid);
+    if (match) return match;
+  }
+
+  return {};
+}
+
+function newestLockConversationId(lockPaths) {
+  if (lockPaths.length === 0) return undefined;
+  if (lockPaths.length === 1) return LOCK_RE.exec(lockPaths[0])?.[1];
+  let bestId;
+  let bestMtime = -1;
+  for (const p of lockPaths) {
+    const id = LOCK_RE.exec(p)?.[1];
+    if (!id) continue;
+    let mtime = 0;
+    try {
+      mtime = fs.statSync(p).mtimeMs;
+    } catch {
+      // ignore
+    }
+    if (mtime >= bestMtime) {
+      bestMtime = mtime;
+      bestId = id;
+    }
+  }
+  return bestId;
+}
+
 async function inspectParentProcess(pid, platform) {
   if (platform === 'linux') {
     const [exe, cwd, cmdline, fdNames] = await Promise.all([
@@ -56,19 +160,20 @@ async function inspectParentProcess(pid, platform) {
         .then((fds) => Promise.all(fds.map((fd) => fs.promises.readlink(`/proc/${pid}/fd/${fd}`).catch(() => ''))))
         .catch(() => []),
     ]);
-    const lockLine = fdNames.find((p) => LOCK_RE.test(p));
-    const conversationId = lockLine ? LOCK_RE.exec(lockLine)?.[1] : undefined;
-    return { exe, cwd, command: cmdline, conversationId };
+    const lockPaths = fdNames.filter((p) => LOCK_RE.test(p));
+    const conversationId = newestLockConversationId(lockPaths);
+    const isAgy = AGY_PROC_RE.test(exe || '') || AGY_PROC_RE.test(cmdline || '');
+    return { exe, cwd, command: cmdline, conversationId, isAgy };
   }
 
   const [exe, command, lsofOut] = await Promise.all([
     execFileAsync('ps', ['-o', 'comm=', '-p', String(pid)]).then((r) => r.stdout.trim(), () => undefined),
     execFileAsync('ps', ['-o', 'command=', '-p', String(pid)]).then((r) => r.stdout.trim(), () => ''),
-    execFileAsync('lsof', ['-a', '-p', String(pid), '-Fn'], { timeout: 3000 }).then((r) => r.stdout, () => ''),
+    execFileAsync('lsof', ['-n', '-P', '-a', '-p', String(pid), '-Fn'], { timeout: 3000 }).then((r) => r.stdout, () => ''),
   ]);
 
   let cwd;
-  let conversationId;
+  const lockPaths = [];
   const lines = lsofOut.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -76,11 +181,13 @@ async function inspectParentProcess(pid, platform) {
       cwd = lines[i + 1].slice(1);
     }
     if (line.startsWith('n')) {
-      const m = LOCK_RE.exec(line.slice(1));
-      if (m) conversationId = m[1];
+      const target = line.slice(1);
+      if (LOCK_RE.test(target)) lockPaths.push(target);
     }
   }
-  return { exe, cwd, command, conversationId };
+  const conversationId = newestLockConversationId(lockPaths);
+  const isAgy = AGY_PROC_RE.test(exe || '') || AGY_PROC_RE.test(command || '');
+  return { exe, cwd, command, conversationId, isAgy };
 }
 
 /**
@@ -106,12 +213,14 @@ export async function isAgyParent({ ppid = process.ppid, platform = process.plat
 }
 
 /**
- * Fallback lookup for conversationId and cwd from Antigravity's presence locks and cache.
+ * Fallback lookup for conversationId from Antigravity's per-workspace last_conversations cache.
+ * Only used when not running directly under a live `agy` parent (e.g. standalone CLI invocation),
+ * and never guesses an unrelated conversation from global presence locks.
  */
 export function fallbackConversationInfo(preferredCwd, env = process.env) {
+  if (!preferredCwd) return { conversationId: undefined, cwd: preferredCwd };
   const dataDir = agyDataDir(env);
   const lastConvFile = path.join(dataDir, 'cache', 'last_conversations.json');
-  const presenceDir = path.join(dataDir, 'presence');
 
   let lastConversations = {};
   try {
@@ -120,35 +229,9 @@ export function fallbackConversationInfo(preferredCwd, env = process.env) {
     // ignore missing or unreadable cache
   }
 
-  let activeLocks = [];
-  try {
-    activeLocks = fs
-      .readdirSync(presenceDir)
-      .filter((f) => f.endsWith('.lock'))
-      .map((f) => {
-        const id = f.slice(0, -5);
-        const stat = fs.statSync(path.join(presenceDir, f));
-        return { id, mtimeMs: stat.mtimeMs };
-      })
-      .filter((item) => CONV_ID_RE.test(item.id))
-      .sort((a, b) => b.mtimeMs - a.mtimeMs);
-  } catch {
-    // ignore missing presence directory
-  }
-
-  const activeSet = new Set(activeLocks.map((l) => l.id));
-
-  if (preferredCwd && lastConversations[preferredCwd]) {
-    const id = lastConversations[preferredCwd];
-    if (CONV_ID_RE.test(id) && (activeSet.size === 0 || activeSet.has(id))) {
-      return { conversationId: id, cwd: preferredCwd };
-    }
-  }
-
-  if (activeLocks.length > 0) {
-    const topId = activeLocks[0].id;
-    const matchedCwd = Object.entries(lastConversations).find(([, id]) => id === topId)?.[0];
-    return { conversationId: topId, cwd: preferredCwd || matchedCwd };
+  const id = lastConversations[preferredCwd];
+  if (typeof id === 'string' && CONV_ID_RE.test(id)) {
+    return { conversationId: id, cwd: preferredCwd };
   }
 
   return { conversationId: undefined, cwd: preferredCwd };
@@ -159,30 +242,32 @@ export function fallbackConversationInfo(preferredCwd, env = process.env) {
  */
 export async function inspectHost({ ppid = process.ppid, platform = process.platform, env = process.env } = {}) {
   const agentApiBin = defaultAgentApiBin(env);
-  let info = {};
-  try {
-    info = await inspectParentProcess(ppid, platform);
-  } catch {
-    // fall back below
-  }
+  const [info, daemonEnv] = await Promise.all([
+    inspectParentProcess(ppid, platform).catch(() => ({})),
+    discoverDaemonEnv({ ppid, platform, env }).catch(() => ({})),
+  ]);
 
-  let conversationId = env.AGY_CONVERSATION_ID || info.conversationId;
+  let conversationId = env.AGY_CONVERSATION_ID || env.ANTIGRAVITY_CONVERSATION_ID || info.conversationId;
   let projectDir = env.AGY_PROJECT_DIR || info.cwd;
 
-  if (!conversationId) {
-    const fb = fallbackConversationInfo(projectDir || process.cwd(), env);
+  // When our parent is a live `agy` process without an open lock file yet, the new conversation
+  // hasn't started — do not fall back to last_conversations.json (which points to the previous chat).
+  if (!conversationId && !info.isAgy) {
+    const fb = fallbackConversationInfo(projectDir || env.PWD || process.cwd(), env);
     conversationId = fb.conversationId;
     if (!projectDir && fb.cwd) projectDir = fb.cwd;
   }
 
   if (conversationId && !projectDir) {
-    projectDir = await conversationCwd(agentApiBin, conversationId);
+    projectDir = await conversationCwd(agentApiBin, conversationId, daemonEnv);
   }
 
   return {
     agentApiBin,
     conversationId: conversationId && CONV_ID_RE.test(conversationId) ? conversationId : undefined,
-    projectDir: projectDir || process.cwd(),
+    projectDir: projectDir || env.PWD || process.cwd(),
+    daemonEnv,
+    isAgyParent: Boolean(info.isAgy),
   };
 }
 
@@ -194,11 +279,12 @@ export function conversationIdOf(meta, fallbackId) {
 /**
  * Query `agentapi get-conversation-metadata <conversationId>` to resolve its workspace directory.
  */
-export async function conversationCwd(agentApiBin, conversationId) {
+export async function conversationCwd(agentApiBin, conversationId, extraEnv = {}) {
   if (!CONV_ID_RE.test(conversationId ?? '')) return undefined;
   try {
     const { stdout } = await execFileAsync(agentApiBin, ['get-conversation-metadata', conversationId], {
       timeout: 5000,
+      env: { ...process.env, ...extraEnv },
     });
     const parsed = JSON.parse(stdout);
     const uri =
@@ -216,7 +302,7 @@ export async function conversationCwd(agentApiBin, conversationId) {
 /**
  * Push `text` into an active Antigravity conversation via `agentapi send-message`.
  */
-export async function queueMessage(agentApiBin, conversationId, text, title = 'Claude Code') {
+export async function queueMessage(agentApiBin, conversationId, text, title = 'Claude Code', extraEnv = {}) {
   if (!conversationId) {
     throw new Error('no Antigravity conversationId discovered yet');
   }
@@ -224,6 +310,7 @@ export async function queueMessage(agentApiBin, conversationId, text, title = 'C
     await execFileAsync(agentApiBin, ['send-message', `--title=${title}`, conversationId, text], {
       timeout: QUEUE_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
+      env: { ...process.env, ...extraEnv },
     });
   } catch (err) {
     const detail = String(err.stderr || err.message || err).trim().split('\n').slice(-3).join(' ');
