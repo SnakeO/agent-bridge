@@ -12,7 +12,7 @@ function readVersion() {
       // try next
     }
   }
-  return '0.4.0';
+  return '0.5.0';
 }
 
 export const VERSION = readVersion();
@@ -30,20 +30,25 @@ export function formatPush(messages) {
     .join('\n\n');
 }
 
-/** One peer and inbox per live host session. The host owns registration timing and teardown. */
-export async function openBridge({ host, folder, fallbackId, push, onPushError }) {
+/** `codex-<folder>`, or the start of an id while the folder isn't known. */
+export function baseName({ host, folder, fallbackId }) {
   const prefix = process.env.CLAUDE_BRIDGE_PREFIX || host;
-  const base = folder
+  return folder
     ? `${prefix}-${slugify(path.basename(folder)) || 'session'}`
     : `${prefix}-${(fallbackId ?? String(process.pid)).slice(0, 8)}`;
+}
+
+/** One peer and inbox per live host session. The host owns registration timing and teardown. */
+export async function openBridge({ host, folder, fallbackId, thread, push, onPushError }) {
   const inbox = createInbox({
     push: process.env.CLAUDE_BRIDGE_PUSH === '0' ? null : (messages) => push(formatPush(messages), messages[0]),
     onPushError,
   });
   const peer = await createPeer({
-    name: uniqueName(base, await listSessions({ excludePid: process.pid })),
+    name: uniqueName(baseName({ host, folder, fallbackId }), await listSessions({ excludePid: process.pid })),
     version: VERSION,
     cwd: folder,
+    thread,
     onMessage: (message) => inbox.add(message),
     onStatus: (s) => inbox.notice(`Your message to "${s.to ?? 'a session'}" is now ${s.status}${s.reason ? `: ${s.reason}` : ''}.`),
   });

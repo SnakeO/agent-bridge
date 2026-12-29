@@ -6,9 +6,11 @@ import {
   createPeer,
   encodeFrame,
   listSessions,
+  listThreads,
   parseFrameLine,
   parseStatStartTime,
   parseWrapper,
+  readProcStart,
   readRecords,
   resolveTarget,
   slugify,
@@ -108,6 +110,30 @@ test('listSessions keeps live records with matching start times', async (t) => {
   // Start times unreadable: trust the pid
   const unchecked = await listSessions({ env: { CLAUDE_CONFIG_DIR: config }, readStarts: async () => { throw new Error('no ps'); } });
   assert.equal(unchecked.length, 1);
+});
+
+test('a ps that takes too long makes nobody look gone', async (t) => {
+  const bin = tempDir(t);
+  fs.writeFileSync(path.join(bin, 'ps'), '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 });
+  const config = tempDir(t);
+  writeRecord(path.join(config, 'sessions'), { pid: process.pid, procStart: 'some time', kind: 'interactive', name: 'main', messagingSocketPath: '/tmp/x.sock' });
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  t.after(() => (process.env.PATH = before));
+  const sessions = await listSessions({ env: { CLAUDE_CONFIG_DIR: config }, platform: 'darwin' });
+  assert.deepEqual(sessions.map((s) => s.name), ['main']);
+});
+
+test('listThreads names the threads of live bridges only', async (t) => {
+  const config = tempDir(t);
+  const registry = path.join(config, 'sessions');
+  const base = { procStart: await readProcStart(process.pid), messagingSocketPath: '/tmp/x.sock', name: 'codex-app', startedAt: 5 };
+  writeRecord(registry, { ...base, pid: process.pid, codexThread: { id: 'one', isSure: true } });
+  writeRecord(registry, { ...base, pid: await deadPid(), codexThread: { id: 'two' } });
+  writeRecord(registry, { ...base, pid: process.ppid, procStart: 'another time', codexThread: { id: 'three' } }); // a pid that was used again
+  const env = { CLAUDE_CONFIG_DIR: config };
+  assert.deepEqual(await listThreads({ env }), [{ id: 'one', isSure: true, pid: process.pid, name: 'codex-app', startedAt: 5 }]);
+  assert.deepEqual(await listThreads({ env, excludePid: process.pid }), []);
 });
 
 test('resolveTarget prefers the Claude Code session and explains ambiguity', () => {

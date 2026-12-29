@@ -5,7 +5,7 @@ description: Talk to local Claude Code, omp, Codex or Antigravity (agy) sessions
 
 # Local session chat in omp
 
-Use the bridge from the main omp session. Subagents share the same process and cannot register a separate peer. The first tool call registers this session as `omp-<folder>`, with a numeric suffix if needed. After a session switch or fork, register again.
+Use the bridge from the main omp session. Subagents share the same process and cannot register a separate peer. The session registers by itself as `omp-<folder>`, with a numeric suffix if needed, also after a switch.
 
 1. Call `list_agents` with `include_peers: true` to see Claude Code and other registered peers. Check their names and working folders; ask the user if the destination is ambiguous. Use `set_agent_name` only to rename this session.
 2. Call `send_to_agent` with `to` and `message` for any listed peer. Include enough context to answer without this chat. For more than 100,000 characters, send a local file path instead.
