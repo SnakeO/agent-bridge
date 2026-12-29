@@ -4,7 +4,8 @@
  * sessions on this computer and get their replies.
  *
  * - Registers as a Claude Code peer session (`codex-<folder>` or `agy-<folder>`) so Claude Code
- *   sessions can find it by name and reply with SendMessage.
+ *   sessions can find it by name and reply with SendMessage. In a Codex app, which runs many
+ *   threads, it finds out by itself which one it belongs to and registers without being called.
  * - In Codex mode, pushes replies into the Codex thread with `codex queue`.
  * - In Antigravity (`agy`) mode, pushes replies into the active conversation with
  *   `agentapi send-message` (reactive wakeup) and exposes a local Unix control socket so
@@ -13,11 +14,12 @@
 
 import fs from 'node:fs';
 import net from 'node:net';
-import { openBridge, VERSION } from './bridge.mjs';
+import { baseName, openBridge, VERSION } from './bridge.mjs';
 import { createMcpServer } from './mcp.mjs';
 import { createTools } from './tools.mjs';
 import * as codex from './codex.mjs';
 import * as agy from './agy.mjs';
+import { listThreads, uniqueName } from './peer.mjs';
 
 async function resolveHost() {
   const explicit = (process.env.CLAUDE_BRIDGE_HOST || '').trim().toLowerCase();
@@ -73,6 +75,8 @@ const state = IS_AGY
     }
   : {
       threadId: undefined,
+      /** Codex itself said so, with a tool call. Until then it's the best guess. */
+      isSure: false,
       codexBin: 'codex',
     };
 
@@ -108,7 +112,7 @@ async function push(text, first) {
     const who = first.fromName ?? first.from ?? 'Claude Code';
     await agy.queueMessage(state.agentApiBin, state.conversationId, text, `Claude Code (${who})`, state.daemonEnv);
   } else {
-    if (!state.threadId) throw new Error('no Codex thread yet (Codex has not called a bridge tool)');
+    if (!state.threadId) throw new Error('no Codex thread yet (it has no message so far)');
     await codex.queueMessage(state.codexBin, state.threadId, text);
   }
 }
@@ -122,9 +126,13 @@ function connect(meta) {
   if (IS_AGY) {
     if (sessionId) state.conversationId = sessionId;
   } else {
-    if (sessionId) state.threadId = sessionId;
+    if (sessionId && (sessionId !== state.threadId || !state.isSure)) return moveTo(sessionId);
   }
+  return open();
+}
 
+/** Register, unless that's done or on its way. */
+function open() {
   connecting ??= (async () => {
     let folder;
     let fallbackId;
@@ -147,7 +155,7 @@ function connect(meta) {
     }
 
     const opened = await openBridge({
-      host: HOST, folder, fallbackId, push,
+      host: HOST, folder, fallbackId, push, thread: threadTag(),
       onPushError: (message) =>
         log(`Could not push into ${IS_AGY ? 'Antigravity' : 'Codex'}, keeping it unread:`, message),
     });
@@ -168,6 +176,143 @@ function connect(meta) {
     throw err;
   });
   return connecting;
+}
+
+const threadTag = () => (!IS_AGY && state.threadId ? { id: state.threadId, isSure: state.isSure } : undefined);
+
+/** Codex says which thread is calling. If this bridge went by another one, it takes that one's place. */
+async function moveTo(threadId) {
+  const isOther = state.threadId !== threadId;
+  state.threadId = threadId;
+  state.isSure = true;
+  const wasOpen = connecting !== undefined;
+  const opened = await open();
+  if (state.threadId !== threadId) return opened; // called for yet another thread meanwhile
+  opened.peer.setThread(threadTag());
+  if (wasOpen && isOther && !(await hostPromise).projectDir) await rename(opened, await codex.threadCwd(threadId));
+  opened.inbox.retry();
+  return opened;
+}
+
+async function rename(opened, folder) {
+  if (!folder) return;
+  opened.peer.rename(uniqueName(baseName({ host: HOST, folder }), await opened.peer.sessions()), folder);
+}
+
+const LOOK_MS = 2000;
+/** Once it has its thread, it only has to notice that it was closed or that another bridge has it, too */
+const LOOK_AGAIN_MS = 8000;
+/** A bridge that started at the same moment may name the same thread just after this one has looked */
+const LOOK_TWICE_MS = 400;
+const REREAD_MS = 30_000;
+const startedAt = Date.now() - process.uptime() * 1000;
+let seen = { threads: undefined, stamp: undefined, at: 0 };
+let wasListed = false;
+
+/** The threads this bridge's Codex has open. Asks again only when some were opened or closed. */
+async function threadsNow() {
+  const stamp = await fs.promises.stat(codex.locksDir()).then((st) => st.mtimeMs, () => undefined);
+  const isFresh = stamp !== undefined && stamp === seen.stamp && Date.now() - seen.at < REREAD_MS;
+  if (!isFresh) seen = { threads: await codex.openThreads(), stamp, at: Date.now() };
+  return seen.threads;
+}
+
+function isOlder(other) {
+  const mine = bridge?.peer.info().startedAt ?? Infinity;
+  return other.startedAt < mine || (other.startedAt === mine && other.pid < process.pid);
+}
+
+/** Whether another bridge that names the same thread keeps it: one that knows, else the older one. */
+function yieldsTo(other) {
+  if (other.id !== state.threadId) return false;
+  return other.isSure === state.isSure ? !state.isSure && isOlder(other) : other.isSure;
+}
+
+/** Two threads in one folder that were opened together may have picked the same name. The older one keeps it. */
+async function settleName() {
+  if (!bridge) return;
+  const { name } = bridge.peer.info();
+  const others = await listThreads({ excludePid: process.pid });
+  if (others.some((other) => other.name === name && isOlder(other))) {
+    bridge.peer.rename(uniqueName(name, [{ name }, ...(await bridge.peer.sessions())]));
+  }
+}
+
+/**
+ * Codex starts a bridge for every thread but doesn't say for which. So this looks at what its
+ * Codex has open, and registers for the thread it most likely belongs to as soon as that has a
+ * first message. That way others can reach a thread that has never used the bridge.
+ */
+async function follow({ projectDir }) {
+  const threads = await threadsNow();
+  if (!threads || shuttingDown) return;
+
+  if (state.threadId) {
+    const isListed = threads.some((t) => t.id === state.threadId);
+    const isGone = wasListed && !isListed;
+    wasListed = isListed;
+    if (!isGone && (await rivals()).length === 0) return settleName();
+    if (isGone && !projectDir) log('Its thread was closed.');
+    letGo(projectDir);
+  }
+
+  let turn = 0;
+  while (threads.length > 0) {
+    const taken = new Set((await listThreads({ excludePid: process.pid })).map((t) => t.id));
+    const free = await onesToTalkTo(codex.pickThread(threads, { startedAt, taken }));
+    if (free.length === 0 || state.threadId || shuttingDown) return; // nothing free, or a tool call was quicker
+    const id = free[Math.min(turn, free.length - 1)];
+    state.threadId = id;
+    wasListed = true;
+    const opened = await open();
+    if (state.threadId !== id) return;
+    opened.peer.setThread(threadTag());
+    // Threads opened at the same moment look alike to their bridges. So each names its thread first and
+    // then looks who else did. One keeps it, and the others take one each of those that are left.
+    const ahead = await rivals();
+    if (ahead.length === 0) {
+      opened.inbox.retry();
+      return settleName();
+    }
+    turn = ahead.length - 1;
+    letGo(projectDir);
+  }
+}
+
+/** Those of the threads that have a message and that a person talks to. */
+async function onesToTalkTo(threads) {
+  const infos = await Promise.all(threads.map((t) => codex.threadInfo(t.id)));
+  return threads.filter((_, i) => infos[i] && !infos[i].isHelper).map((t) => t.id);
+}
+
+/** Other bridges with the same thread that keep it. */
+const rivals = async () => (await listThreads({ excludePid: process.pid })).filter(yieldsTo);
+
+function letGo(projectDir) {
+  state.threadId = undefined;
+  state.isSure = false;
+  wasListed = false;
+  if (projectDir) bridge?.peer.setThread(undefined); // one session, so it stays in the list under its name
+  else leave();
+}
+
+/** Out of the registry until there is a thread again. */
+function leave() {
+  bridge?.close();
+  bridge = undefined;
+  connecting = undefined;
+}
+
+function keepFollowing(host) {
+  let last;
+  const next = async () => {
+    await follow(host).catch((err) => log('Could not look for its thread:', err.message));
+    const { threadId } = state;
+    const wait = !threadId ? LOOK_MS : threadId === last ? LOOK_AGAIN_MS : LOOK_TWICE_MS;
+    last = threadId;
+    if (!shuttingDown) setTimeout(next, wait).unref();
+  };
+  return next();
 }
 
 const tools = createTools({ connect, host: HOST });
@@ -272,10 +417,9 @@ if (IS_AGY && isDaemon) {
   });
   if (process.env.CLAUDE_BRIDGE_EAGER !== '0') {
     hostPromise
-      .then((h) => {
-        if (IS_AGY || h?.projectDir || process.env.CLAUDE_BRIDGE_EAGER === '1') {
-          return connect();
-        }
+      .then(async (h) => {
+        if (IS_AGY || h?.projectDir || process.env.CLAUDE_BRIDGE_EAGER === '1') await connect();
+        if (!IS_AGY) await keepFollowing(h);
       })
       .catch((err) => log('Startup registration warning:', err.message));
   }

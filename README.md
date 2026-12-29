@@ -23,7 +23,14 @@ The bridge uses Claude Code's local Unix sockets. It has no npm dependencies and
  Chat (new turn / wakeup) ◀── agent-bridge ◀── /tmp/cc-socks/<bridge pid>.sock
 ```
 
-Codex and Antigravity run a bridge process per conversation. In omp the extension runs inside the CLI itself. On the first bridge tool call it registers a peer in `~/.claude/sessions/` and listens on a Unix socket beside Claude Code's sockets. Idle sessions stay out of the registry. From then on:
+Codex and Antigravity run a bridge process per conversation. In omp the extension runs inside the CLI itself. It registers a peer in `~/.claude/sessions/` by itself and listens on a Unix socket beside Claude Code's sockets, so nobody has to call a bridge tool first:
+
+- **omp** and **Antigravity**: when the session starts.
+- **Codex**: with the first message in a thread, because Codex takes no messages from outside before that. It stays registered for as long as Codex has the thread open. Threads that Codex starts as helpers of another thread stay out of the list.
+
+Codex doesn't tell a bridge which thread it was started for. The bridge looks at which threads its Codex process has open and takes the one opened closest to its own start that no other bridge has. The first tool call says for certain, and bridges that guessed wrong change places.
+
+From then on:
 
 - Claude Code sessions see it in `ListAgents` and can reach it with `SendMessage`.
 - Replies and new messages from Claude are pushed automatically:
@@ -53,7 +60,7 @@ omp plugin install github:SnakeO/agent-bridge
 
 For a local checkout, use `omp plugin link /path/to/agent-bridge` instead. Restart omp and ask it to list Claude Code sessions with `include_peers: true`. It reports its own name, for example `omp-my-app`. In Claude Code, send a message to that name with `SendMessage`.
 
-The native extension provides all four tools. **Do not also register `server/index.mjs` as an MCP server in omp.** Claude's registry uses one socket per PID, so use the main session, not a subagent. Switching sessions or forking closes the old peer and its inbox; call a bridge tool in the new session to register again. Keep the session open to receive replies.
+The native extension provides all four tools. **Do not also register `server/index.mjs` as an MCP server in omp.** Claude's registry uses one socket per PID, so use the main session, not a subagent. Switching sessions or forking closes the old peer and its inbox; the new session registers by itself. Keep the session open to receive replies.
 
 For a Git install, update with `omp plugin upgrade agent-bridge`. For a link, pull the checkout instead. Restart omp after updates. Remove either with `omp plugin uninstall agent-bridge`.
 
@@ -224,6 +231,7 @@ Set these environment variables where the host runs:
 |---|---|
 | `CLAUDE_BRIDGE_HOST` | Force MCP server mode: `codex` or `agy`. The native omp extension ignores this setting. |
 | `CLAUDE_BRIDGE_PREFIX` | Override the default peer name prefix (`codex`, `agy` or `omp`). |
+| `CLAUDE_BRIDGE_EAGER=0` | Do not register by itself. The session registers when it first calls a bridge tool. |
 | `CLAUDE_BRIDGE_PUSH=0` | Do not push Claude's messages into the chat. They wait until the agent calls `read_agent_messages`. |
 | `CLAUDE_BRIDGE_CONTROL=0` | Disable the local Unix control socket in Antigravity mode (used by `cli.mjs`). |
 | `CLAUDE_BRIDGE_SOCKET_DIR` | Override the Unix socket directory (default `/tmp/cc-socks`). |
@@ -255,7 +263,7 @@ default_tools_approval_mode = "approve"
 | Symptom | Cause and fix |
 |---|---|
 | `send_to_agent` says **held** | That Claude Code session wants your approval. Approve it in its terminal, or see [Set up Claude Code](#set-up-claude-code). |
-| Claude cannot find `codex-...`, `agy-...` or `omp-...` | The session has not used a bridge tool yet. Ask it to list the Claude sessions once. |
+| Claude cannot find `codex-...`, `agy-...` or `omp-...` | In Codex, send the thread a first message: it registers a few seconds later. Sessions that were open before you installed or updated the plugin don't have it yet, so restart the host. If `CLAUDE_BRIDGE_EAGER=0` is set, ask the session to list the Claude sessions once. |
 | Replies do not appear in Codex | Run `codex queue --help` to check your Codex has the `queue` command. Replies stay readable with `read_agent_messages` in any case. Set `CLAUDE_BRIDGE_PUSH=0` if you prefer reading on demand. |
 | Replies do not wake up Antigravity | Check that `~/.gemini/antigravity-cli/bin/agentapi` exists and is executable, or pass `AGENTAPI_BIN`. Replies stay readable with `read_agent_messages` (including `wait_seconds`) in any case. |
 | Duplicate `agent-bridge` MCP servers in Antigravity | Remove the extra entry from `~/.gemini/config/mcp_config.json` if you already installed the plugin via `agy plugin install`. |
@@ -277,6 +285,7 @@ The tests use only Node's built-in test runner. They cover:
 - the inbox and push logic;
 - the omp extension with a local peer, including session switches, attribution and failed delivery;
 - a full end-to-end run in Codex mode against a fake Claude Code session and a stub `codex` binary;
+- a Codex app with several threads: registering without a tool call, one bridge for each thread, and threads that are opened together or share a folder;
 - a full end-to-end run in Antigravity (`agy`) mode against a fake Claude Code session, a stub `agentapi` binary, and the `cli.mjs` control socket.
 
 Validate the Antigravity plugin manifest and files (note: `.mcp.json` is kept alongside `mcp_config.json` for Codex compatibility, so Antigravity's validator prints one expected warning for it):
@@ -315,7 +324,7 @@ plugins/agent-bridge/
   server/omp.mjs                     native omp extension, follow-ups and session lifecycle
   server/bridge.mjs                  shared registration and reply formatting
   server/peer.mjs                    Claude Code peer protocol: registry, sockets, frames
-  server/codex.mjs                   Codex host: `codex queue`, thread folders
+  server/codex.mjs                   Codex host: `codex queue`, open threads and their folders
   server/agy.mjs                     Antigravity host: conversation discovery, `agentapi send-message`
   server/cli.mjs                     CLI client and auto-daemon launcher for Antigravity
   server/inbox.mjs                   delivery: waiting read, push, or unread

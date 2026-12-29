@@ -226,6 +226,8 @@ export async function readProcStarts(pids, platform = process.platform) {
       timeout: 3000,
     }));
   } catch (err) {
+    // Too slow (ps goes through every process on the Mac when asked for several) says nothing about who is gone
+    if (err.killed) throw err;
     // ps exits 1 when some pid is gone, but still prints the live ones
     stdout = err.stdout ?? '';
   }
@@ -280,6 +282,20 @@ export async function listSessions({ env = process.env, platform = process.platf
       updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : 0,
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/**
+ * The Codex threads that live bridges say they have: `[{ id, isSure, pid, name, startedAt }]`. Asks for
+ * the start time of only those bridges, one by one, which is much quicker than listSessions.
+ */
+export async function listThreads({ env = process.env, platform = process.platform, excludePid } = {}) {
+  const records = readRecords(registryDirFor(env)).filter((r) => typeof r.codexThread?.id === 'string' && r.pid !== excludePid && pidAlive(r.pid));
+  const isSame = await Promise.all(
+    records.map((r) => readProcStart(r.pid, platform).then((start) => typeof r.procStart !== 'string' || sameStart(start, r.procStart), () => pidAlive(r.pid)))
+  );
+  return records
+    .filter((_, i) => isSame[i])
+    .map((r) => ({ id: r.codexThread.id, isSure: r.codexThread.isSure === true, pid: r.pid, name: r.name, startedAt: typeof r.startedAt === 'number' ? r.startedAt : 0 }));
 }
 
 /**
@@ -396,7 +412,7 @@ function writeFrame(socketPath, frame) {
  * Register this process as a peer session called `name` and listen for messages.
  * Throws when it can't (unsupported platform, socket in use, registry not writable).
  *
- * opts: { name, version, cwd?, onMessage(message), onStatus(status), env?, platform?, pid?,
+ * opts: { name, version, cwd?, thread?, onMessage(message), onStatus(status), env?, platform?, pid?,
  *         socketDir?, readProcStart?, readPidDomain?, readStarts?, statusWaitMs? }
  */
 export async function createPeer(opts) {
@@ -419,6 +435,7 @@ export async function createPeer(opts) {
 
   let name = opts.name;
   let cwd = opts.cwd ?? process.cwd();
+  let thread = opts.thread;
   let nameSince = Date.now();
   let closed = false;
   /** msg_id -> resolver of the send() waiting for its delivery status */
@@ -502,6 +519,7 @@ export async function createPeer(opts) {
         name,
         nameSource: 'user',
         nameSince,
+        ...(thread && { codexThread: thread }),
         status: 'idle',
         updatedAt: now,
         statusUpdatedAt: now,
@@ -519,9 +537,16 @@ export async function createPeer(opts) {
   }
 
   return {
-    info: () => ({ name, socketPath, address: from }),
+    info: () => ({ name, socketPath, address: from, startedAt }),
 
     sessions: sessionsNow,
+
+    /** Say which thread this bridge has: `{ id, isSure }`, or undefined for none. */
+    setThread(next) {
+      if (closed || (next?.id === thread?.id && next?.isSure === thread?.isSure)) return;
+      thread = next;
+      writeRecord();
+    },
 
     /** Re-register under a new name, and optionally a new working folder. */
     rename(newName, newCwd = cwd) {

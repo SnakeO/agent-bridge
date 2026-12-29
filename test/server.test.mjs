@@ -84,7 +84,7 @@ test('end to end: list, send, pushed reply, waiting read, cleanup', async (t) =>
   const list = await s.request('tools/list');
   assert.deepEqual(list.result.tools.map((tool) => tool.name), ['list_agents', 'send_to_agent', 'read_agent_messages', 'set_agent_name']);
 
-  // Nothing registers until Codex calls a tool, so idle threads stay out of Claude Code's list
+  // The process that started this bridge has no Codex thread open, so there is nothing to register for yet
   assert.equal(s.record(), undefined);
 
   // The first call tells the bridge its thread, and it registers under the thread's folder name

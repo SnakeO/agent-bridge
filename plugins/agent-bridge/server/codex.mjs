@@ -1,6 +1,6 @@
 /**
- * Codex-side helpers: which `codex` binary started this server, which folder a Codex thread runs
- * in, and `codex queue` to put a message into a running thread.
+ * Codex-side helpers: which `codex` binary started this server, which threads it has open and where
+ * they run, and `codex queue` to put a message into a running thread.
  */
 
 import fs from 'node:fs';
@@ -88,38 +88,126 @@ async function readFirstLine(file, maxBytes = 4 * 1024 * 1024) {
   }
 }
 
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** Codex locks a thread while it has it open, and keeps its session log open once there is one */
+const LOCK_RE = new RegExp(`/thread-writer-locks/(${UUID})\\.lock$`, 'i');
+const LOG_RE = new RegExp(`/rollout-[^/]*-(${UUID})\\.jsonl$`, 'i');
+
+const codexHome = (env) => env.CODEX_HOME || path.join(os.homedir(), '.codex');
+export const locksDir = (env = process.env) => path.join(codexHome(env), 'thread-writer-locks');
+
+async function openFiles(pid, platform) {
+  if (platform === 'linux') {
+    const dir = `/proc/${pid}/fd`;
+    const fds = await fs.promises.readdir(dir);
+    return Promise.all(fds.map((fd) => fs.promises.readlink(path.join(dir, fd)).catch(() => '')));
+  }
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync('lsof', ['-n', '-P', '-w', '-a', '-p', String(pid), '-Fn'], { timeout: 5000, maxBuffer: 16 * 1024 * 1024 }));
+  } catch (err) {
+    // lsof exits 1 when it couldn't read everything, and still prints the rest
+    if (!err.stdout) throw err;
+    stdout = err.stdout;
+  }
+  return stdout.split('\n').filter((l) => l.startsWith('n')).map((l) => l.slice(1));
+}
+
 /**
- * The folder a Codex thread runs in, from the first line (`session_meta`) of its session log at
- * `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. Undefined when not found.
+ * The threads the Codex process `pid` has open: `[{ id, openedAt? }]`, or undefined when that
+ * can't be read. Codex doesn't tell a bridge which thread it was started for, but it holds
+ * files open for each of them.
  */
-export async function threadCwd(threadId, { env = process.env } = {}) {
+export async function openThreads(pid = process.ppid, { platform = process.platform } = {}) {
+  let files;
+  try {
+    files = await openFiles(pid, platform);
+  } catch {
+    return undefined;
+  }
+  const threads = new Map();
+  for (const file of files) {
+    const lock = LOCK_RE.exec(file);
+    const id = (lock ?? LOG_RE.exec(file))?.[1];
+    if (!id) continue;
+    const thread = threads.get(id) ?? { id };
+    // The lock file is made when the thread is opened, so its age is how long the thread has been open
+    if (lock) thread.openedAt = await fs.promises.stat(file).then((st) => st.birthtimeMs || st.mtimeMs, () => undefined);
+    threads.set(id, thread);
+  }
+  return [...threads.values()];
+}
+
+/**
+ * Open threads this bridge may belong to, best guess first. Codex starts a bridge right after it
+ * opens a thread, so that's the one opened closest to the bridge's own start, unless another
+ * bridge has it.
+ */
+export function pickThread(open, { startedAt, taken = new Set() }) {
+  const distance = (thread) => (thread.openedAt === undefined ? Infinity : Math.abs(thread.openedAt - startedAt));
+  return open.filter((thread) => !taken.has(thread.id)).sort((a, b) => (distance(a) === distance(b) ? 0 : distance(a) - distance(b)));
+}
+
+/** A thread's session log, at `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. */
+async function findLog(threadId, env) {
   if (!THREAD_ID_RE.test(threadId ?? '')) return undefined;
-  const root = path.join(env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions');
+  const root = path.join(codexHome(env), 'sessions');
+  const inDay = async (day) => {
+    const file = (await fs.promises.readdir(day).catch(() => [])).find((f) => f.endsWith(`-${threadId}.jsonl`));
+    return file && path.join(day, file);
+  };
+
+  // A version 7 id starts with the time the thread began, which is also the day it's filed under
+  if (threadId[14] === '7') {
+    const began = parseInt(threadId.replace('-', '').slice(0, 12), 16);
+    for (const days of [0, -1, 1]) {
+      const d = new Date(began + days * 86_400_000);
+      const file = await inDay(path.join(root, String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')));
+      if (file) return file;
+    }
+  }
+
   const subdirs = async (dir) =>
     (await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []))
       .filter((d) => d.isDirectory() && /^\d+$/.test(d.name))
       .map((d) => path.join(dir, d.name))
       .sort()
       .reverse();
-
   let checked = 0;
   for (const year of await subdirs(root)) {
     for (const month of await subdirs(year)) {
       for (const day of await subdirs(month)) {
         if (++checked > MAX_DAY_DIRS) return undefined;
-        const files = await fs.promises.readdir(day).catch(() => []);
-        const file = files.find((f) => f.endsWith(`-${threadId}.jsonl`));
-        if (!file) continue;
-        try {
-          const cwd = JSON.parse(await readFirstLine(path.join(day, file)))?.payload?.cwd;
-          return typeof cwd === 'string' ? cwd : undefined;
-        } catch {
-          return undefined;
-        }
+        const file = await inDay(day);
+        if (file) return file;
       }
     }
   }
   return undefined;
+}
+
+/**
+ * What the first line (`session_meta`) of a thread's session log says: the folder it runs in, and
+ * whether it's a helper another thread started rather than one a person talks to. Undefined when
+ * there is no log yet: Codex writes it with the first message, and takes no queued ones before.
+ */
+export async function threadInfo(threadId, { env = process.env } = {}) {
+  const file = await findLog(threadId, env);
+  if (!file) return undefined;
+  try {
+    const meta = JSON.parse(await readFirstLine(file))?.payload;
+    return {
+      cwd: typeof meta?.cwd === 'string' ? meta.cwd : undefined,
+      isHelper: Boolean(meta?.source && typeof meta.source === 'object' && 'subagent' in meta.source),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The folder a Codex thread runs in. Undefined when not found. */
+export async function threadCwd(threadId, opts) {
+  return (await threadInfo(threadId, opts))?.cwd;
 }
 
 /** Queue `text` as the next user turn of a Codex thread. Rejects with Codex's error output. */

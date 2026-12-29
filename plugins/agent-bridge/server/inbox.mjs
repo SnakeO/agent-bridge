@@ -56,6 +56,11 @@ export function createInbox({ push, debounceMs = PUSH_DEBOUNCE_MS, onPushError }
       notices.push(text);
     },
 
+    /** Try again to push what couldn't be pushed before. */
+    retry() {
+      if (push && !timer && unread.length > 0) timer = setTimeout(flush, 0);
+    },
+
     /** Unread messages and notices, which this marks as seen. */
     take() {
       const taken = { messages: unread.splice(0), notices: notices.splice(0), pushedSinceRead };
