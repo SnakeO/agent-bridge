@@ -12,7 +12,7 @@ function readVersion() {
       // try next
     }
   }
-  return '0.5.0';
+  return '0.6.0';
 }
 
 export const VERSION = readVersion();
@@ -39,24 +39,42 @@ export function baseName({ host, folder, fallbackId }) {
 }
 
 /** One peer and inbox per live host session. The host owns registration timing and teardown. */
-export async function openBridge({ host, folder, fallbackId, thread, push, onPushError }) {
+export async function openBridge({ host, folder, fallbackId, thread, push, onPushError, title }) {
+  const preferred = (value, dir, id) => slugify(value) || baseName({ host, folder: dir, fallbackId: id });
   const inbox = createInbox({
     push: process.env.CLAUDE_BRIDGE_PUSH === '0' ? null : (messages) => push(formatPush(messages), messages[0]),
     onPushError,
   });
   const peer = await createPeer({
-    name: uniqueName(baseName({ host, folder, fallbackId }), await listSessions({ excludePid: process.pid })),
+    name: uniqueName(preferred(title, folder, fallbackId), await listSessions({ excludePid: process.pid })),
     version: VERSION,
     cwd: folder,
     thread,
     onMessage: (message) => inbox.add(message),
     onStatus: (s) => inbox.notice(`Your message to "${s.to ?? 'a session'}" is now ${s.status}${s.reason ? `: ${s.reason}` : ''}.`),
   });
+  // Keep set_agent_name until the host title actually changes. A late session
+  // lookup must not overwrite a newer /rename or a manual bridge rename.
+  let revision = 0;
+  async function syncTitle(next, nextFolder = folder, nextId = fallbackId) {
+    const current = ++revision;
+    if (next === title && nextFolder === folder && nextId === fallbackId) return;
+    const before = peer.info().name;
+    const sessions = await peer.sessions();
+    if (current !== revision) return;
+    if (peer.info().name === before) {
+      peer.rename(uniqueName(preferred(next, nextFolder, nextId), sessions), nextFolder);
+    }
+    title = next;
+    folder = nextFolder;
+    fallbackId = nextId;
+  }
   const close = () => {
+    ++revision;
     process.off('exit', close);
     inbox.close();
     peer.close();
   };
   process.once('exit', close);
-  return { peer, inbox, close };
+  return { peer, inbox, close, syncTitle };
 }

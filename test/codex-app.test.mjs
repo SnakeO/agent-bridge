@@ -39,6 +39,7 @@ async function codexApp(t) {
     claude,
     close,
     openThread: (id) => open.set(id, fs.openSync(path.join(locks, `${id}.lock`), 'w')),
+    rename: (id, thread_name) => fs.appendFileSync(path.join(home, 'session_index.jsonl'), JSON.stringify({ id, thread_name }) + '\n'),
     firstMessage: (id, cwd, source = 'vscode') => fs.writeFileSync(path.join(day, `rollout-x-${id}.jsonl`), JSON.stringify({ type: 'session_meta', payload: { id, cwd, source } }) + '\n'),
     queued: () => (fs.existsSync(queued) ? fs.readFileSync(queued, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
     startBridge(env = {}) {
@@ -113,6 +114,17 @@ test('two threads get a name each, and a tool call puts right who is who', async
   await waitFor(() => second.record()?.cwd === '/work/one', { what: 'the other one to move', timeoutMs: 25_000 });
   assert.equal(first.record().cwd, '/work/two');
   assert.match(second.record().name, /^codex-one/);
+});
+
+test('a Codex title follows the thread, not the shared app process', async (t) => {
+  const app = await codexApp(t);
+  app.rename(ONE, 'First task');
+  app.rename(TWO, 'Second task');
+  const bridge = app.startBridge({ CLAUDE_BRIDGE_EAGER: '0' });
+  assert.match(await bridge.call('list_agents', ONE), /This bridge is "first-task"/);
+  assert.match(await bridge.call('list_agents', TWO), /This bridge is "second-task"/);
+  app.rename(ONE, 'Changed elsewhere');
+  assert.match(await bridge.call('list_agents', TWO), /This bridge is "second-task"/);
 });
 
 test('threads that are opened at the same moment end up with one bridge each', async (t) => {

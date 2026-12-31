@@ -72,7 +72,7 @@ async function startServer(t) {
     const file = path.join(registry, `${child.pid}.json`);
     return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
   };
-  return { child, exited, request, call, claude, queuedCalls, record, registry, socks };
+  return { child, exited, request, call, claude, queuedCalls, record, registry, socks, codexHome };
 }
 
 test('end to end: list, send, pushed reply, waiting read, cleanup', async (t) => {
@@ -138,6 +138,38 @@ test('end to end: list, send, pushed reply, waiting read, cleanup', async (t) =>
   assert.equal(code, 0);
   assert.equal(s.record(), undefined);
   assert.equal(fs.existsSync(socket), false);
+});
+
+test('Codex: follow the calling thread’s latest saved title, including while idle', async (t) => {
+  const s = await startServer(t);
+  const index = path.join(s.codexHome, 'session_index.jsonl');
+  const entry = (thread_name, id = THREAD) => JSON.stringify({ id, thread_name }) + '\n';
+  fs.writeFileSync(index, entry('Old') + entry('My Review') + entry('Other', 'another-id'));
+  assert.match((await s.call('list_agents')).content[0].text, /This bridge is "my-review"/);
+  const socket = s.record().messagingSocketPath;
+  fs.appendFileSync(index, entry('vme-omp') + '{"id":"');
+  await waitFor(() => s.record()?.name === 'vme-omp', { what: 'idle /rename' });
+  assert.equal(s.record().messagingSocketPath, socket);
+  await s.call('set_agent_name', { name: 'override' });
+  fs.writeFileSync(index, entry('vme-omp') + entry('Someone else', 'another-id'));
+  assert.match((await s.call('list_agents')).content[0].text, /This bridge is "override"/);
+  fs.writeFileSync(index, entry('fake-claude'));
+  assert.match((await s.call('list_agents')).content[0].text, /This bridge is "fake-claude-2"/);
+});
+
+test('Claude Code: a native rename immediately changes both lookup and delivery', async (t) => {
+  const s = await startServer(t);
+  await s.call('list_agents');
+  const file = path.join(s.registry, `${process.pid}.json`);
+  const old = JSON.parse(fs.readFileSync(file));
+  writeRecord(s.registry, { ...old, name: 'Review Desk', nameSource: 'user' });
+  const list = (await s.call('list_agents')).content[0].text;
+  assert.match(list, /"Review Desk"/);
+  assert.doesNotMatch(list, /"fake-claude"/);
+  assert.equal((await s.call('send_to_agent', { to: 'fake-claude', message: 'Old' })).isError, true);
+  const delivery = await s.call('send_to_agent', { to: 'Review Desk', message: 'New' });
+  assert.match(delivery.content[0].text, /^Delivered to "Review Desk"/);
+  assert.equal(s.claude.frames.length, 1);
 });
 
 test('SIGTERM removes the socket and registry record', async (t) => {

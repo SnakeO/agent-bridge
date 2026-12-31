@@ -101,6 +101,40 @@ test('omp: no cross-session inbox or subagent takeover with push disabled', asyn
   assert.equal(fs.existsSync(s.record), false);
 });
 
+test('omp: manual titles update the live sender without losing the inbox or following automatic titles', async (t) => {
+  const s = await startOmp(t, { push: false });
+  const name = () => JSON.parse(fs.readFileSync(s.record)).name;
+  const listeners = new Set();
+  let title = 'Generated session description';
+  const manager = s.ctx.sessionManager = {
+    titleSource: 'auto',
+    getSessionName: () => title,
+    onSessionNameChanged(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  const rename = async (text) => {
+    title = text;
+    manager.titleSource = 'user';
+    await Promise.all([...listeners].map((fn) => fn()));
+  };
+  await s.emit('session_start');
+  assert.equal(name(), 'omp-my-app');
+  await s.reply('Keep this pending.');
+  await rename('API: Backend');
+  assert.equal(name(), 'api-backend');
+  await rename('\u{1f5a5}\ufe0f VME: vme-omp');
+  assert.equal(name(), 'vme-omp');
+  assert.match(await s.call('read_agent_messages'), /Keep this pending/);
+  await s.call('send_to_agent', { to: 'reviewer', message: 'Check.' });
+  assert.match(s.claude.frames[0].message.content, /from-name="vme-omp"/);
+  await rename('reviewer');
+  assert.equal(name(), 'reviewer-2');
+  await s.emit('session_switch');
+  assert.equal(name(), 'reviewer-2');
+  assert.equal(listeners.size, 1);
+  await s.emit('session_shutdown');
+  assert.equal(listeners.size, 0);
+});
+
 test('omp: a rejected follow-up stays available to read', async (t) => {
   const s = await startOmp(t);
   s.pi.sendUserMessage = async () => { throw new Error('queue unavailable'); };

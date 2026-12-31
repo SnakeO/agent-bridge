@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   controlSocketPathFor,
   conversationCwd,
@@ -198,6 +198,18 @@ if (args[0] === 'get-conversation-metadata') {
   };
   return { child, exited, request, call, claude, pushedCalls, record, env, socks };
 }
+
+test('agy: follow the saved conversation title, not another chat or its preview', async (t) => {
+  const s = await startAgyServer(t);
+  await waitFor(() => s.record());
+  const file = path.join(s.env.AGY_DATA_DIR, 'conversation_summaries.db');
+  const sql = (statement) => execFileSync('sqlite3', [file, statement]);
+  sql(`CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT);
+       INSERT INTO conversation_summaries VALUES ('${CONV}', 'Build Review', 'Not a name'), ('other', 'Other', '');`);
+  await waitFor(() => s.record()?.name === 'build-review', { what: 'Antigravity /rename' });
+  sql(`UPDATE conversation_summaries SET title = 'Second Title' WHERE conversation_id = '${CONV}'`);
+  assert.match((await s.call('list_agents')).content[0].text, /This bridge is "second-title"/);
+});
 
 test('agy end to end: eager startup register, send, agentapi push, cli control socket, cleanup', async (t) => {
   const s = await startAgyServer(t);

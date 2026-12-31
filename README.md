@@ -207,7 +207,15 @@ Updated the three call sites; tests pass.
 
 > Send omp-my-app a message: the review is ready.
 
-`list_agents` shows the bridge's current name, and `set_agent_name` changes it.
+### Rename a session
+
+Use the host's `/rename vme-omp` to make this session reachable as `vme-omp`. The socket and pending replies stay in place. Check `list_agents` for the actual address.
+
+- **Claude Code** publishes the new name itself. Use its exact spelling and spacing.
+- **omp** follows titles you set, including a saved title when you resume a session. It ignores the icon and category code omp may add to the title. Automatic summaries don't change the bridge name.
+- **Codex** follows the thread name in `$CODEX_HOME/session_index.jsonl`. **Antigravity** follows the conversation title in `conversation_summaries.db` (requires Node with `node:sqlite` or the `sqlite3` command). These hosts can also save generated titles. Allow about a second after the host saves a change.
+
+Bridge-created names use lowercase letters, digits and dashes: `Build Review` becomes `build-review`. If taken, the bridge adds `-2`, `-3`, etc. Without a usable title the usual folder name applies. `set_agent_name` changes only the bridge name until the next host rename or session change.
 
 ## Tools
 
@@ -323,6 +331,7 @@ plugins/agent-bridge/
   server/index.mjs                   host detection, wiring, lifecycle, and control socket
   server/omp.mjs                     native omp extension, follow-ups and session lifecycle
   server/bridge.mjs                  shared registration and reply formatting
+  server/titles.mjs                  Codex and Antigravity session title lookup
   server/peer.mjs                    Claude Code peer protocol: registry, sockets, frames
   server/codex.mjs                   Codex host: `codex queue`, open threads and their folders
   server/agy.mjs                     Antigravity host: conversation discovery, `agentapi send-message`

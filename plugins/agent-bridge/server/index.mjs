@@ -14,7 +14,9 @@
 
 import fs from 'node:fs';
 import net from 'node:net';
-import { baseName, openBridge, VERSION } from './bridge.mjs';
+import path from 'node:path';
+import { openBridge, VERSION } from './bridge.mjs';
+import { titleReader } from './titles.mjs';
 import { createMcpServer } from './mcp.mjs';
 import { createTools } from './tools.mjs';
 import * as codex from './codex.mjs';
@@ -85,6 +87,42 @@ let connecting;
 let controlServer;
 let controlSocketPath;
 const hostPromise = IS_AGY ? agy.inspectHost() : codex.inspectHost();
+const readTitle = titleReader(HOST);
+const currentId = () => IS_AGY ? state.conversationId : state.threadId;
+let titleTimer;
+let refreshing;
+
+async function syncTitle(opened, folder) {
+  const id = currentId();
+  const title = await readTitle(id);
+  if (opened === bridge && id === currentId()) await opened.syncTitle(title, folder, id);
+}
+
+function followTitle(opened) {
+  const presence = IS_AGY && path.join(agy.agyDataDir(), 'presence');
+  let presenceStamp;
+  titleTimer = setInterval(async () => {
+    if (refreshing || opened !== bridge) return;
+    refreshing = true;
+    try {
+      // agy starts before the presence lock exists and can switch chats
+      // without restarting MCP. Re-inspect the parent only when locks change.
+      if (IS_AGY && !state.pinnedConversationId) {
+        const stamp = fs.statSync(presence, { throwIfNoEntry: false })?.mtimeMs;
+        if (stamp !== presenceStamp) {
+          await refreshAgyHost();
+          presenceStamp = stamp;
+        }
+      }
+      await syncTitle(opened);
+    } catch (err) {
+      log('Could not synchronize the session name:', err.message);
+    } finally {
+      refreshing = false;
+    }
+  }, 1000);
+  titleTimer.unref();
+}
 
 /** Re-inspect the live parent `agy` process so startup-before-lock and `/new` switches stay current. */
 async function refreshAgyHost() {
@@ -121,14 +159,16 @@ async function push(text, first) {
  * Register with Claude Code on startup (or on first tool call if startup registration failed
  * or `CLAUDE_BRIDGE_EAGER=0` is set).
  */
-function connect(meta) {
+async function connect(meta) {
   const sessionId = IS_AGY ? agy.conversationIdOf(meta) : codex.threadIdOf(meta);
   if (IS_AGY) {
     if (sessionId) state.conversationId = sessionId;
   } else {
     if (sessionId && (sessionId !== state.threadId || !state.isSure)) return moveTo(sessionId);
   }
-  return open();
+  const opened = await open();
+  await syncTitle(opened);
+  return opened;
 }
 
 /** Register, unless that's done or on its way. */
@@ -156,6 +196,7 @@ function open() {
 
     const opened = await openBridge({
       host: HOST, folder, fallbackId, push, thread: threadTag(),
+      title: await readTitle(fallbackId),
       onPushError: (message) =>
         log(`Could not push into ${IS_AGY ? 'Antigravity' : 'Codex'}, keeping it unread:`, message),
     });
@@ -164,6 +205,7 @@ function open() {
       return opened;
     }
     bridge = opened;
+    followTitle(opened);
     const { name, socketPath } = bridge.peer.info();
     log(
       `Registered as "${name}" on ${socketPath}` +
@@ -189,14 +231,10 @@ async function moveTo(threadId) {
   const opened = await open();
   if (state.threadId !== threadId) return opened; // called for yet another thread meanwhile
   opened.peer.setThread(threadTag());
-  if (wasOpen && isOther && !(await hostPromise).projectDir) await rename(opened, await codex.threadCwd(threadId));
+  const folder = wasOpen && isOther && !(await hostPromise).projectDir ? await codex.threadCwd(threadId) : undefined;
+  if (state.threadId === threadId) await syncTitle(opened, folder);
   opened.inbox.retry();
   return opened;
-}
-
-async function rename(opened, folder) {
-  if (!folder) return;
-  opened.peer.rename(uniqueName(baseName({ host: HOST, folder }), await opened.peer.sessions()), folder);
 }
 
 const LOOK_MS = 2000;
@@ -271,6 +309,7 @@ async function follow({ projectDir }) {
     // then looks who else did. One keeps it, and the others take one each of those that are left.
     const ahead = await rivals();
     if (ahead.length === 0) {
+      await syncTitle(opened);
       opened.inbox.retry();
       return settleName();
     }
@@ -298,6 +337,7 @@ function letGo(projectDir) {
 
 /** Out of the registry until there is a thread again. */
 function leave() {
+  clearInterval(titleTimer);
   bridge?.close();
   bridge = undefined;
   connecting = undefined;
@@ -375,6 +415,7 @@ let shuttingDown = false;
 function shutdown(code) {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearInterval(titleTimer);
   bridge?.close();
   try {
     controlServer?.close();
